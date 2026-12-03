@@ -2,7 +2,7 @@
 
 **PARTIALLY IMPLEMENTED — INDEPENDENT QA PENDING**
 
-All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: the creators, permissions and licenses of the hosted Adhan recordings are not recorded, and the board's capability variants (amplifier and relay routing, relay driver polarity, memory population) have not been identified on physical hardware.
+All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: the creators, permissions and licenses of the hosted Adhan recordings are not recorded, and no unit has run NurOS yet. The reference unit's chip and memory are identified (16 MB flash, 8 MB PSRAM), and its owner reports the relay variant; the documented conversion to the audio variant (moving three 0 Ω links) is not yet performed or verified.
 
 ## Verification record
 
@@ -12,7 +12,8 @@ All firmware features for 1.0.0 are implemented in source. Two blockers remain o
 | Host unit tests | 44 cases, 0 failures, no compiler warnings, AddressSanitizer and UBSan enabled (Apple Clang). |
 | Documentation links, font coverage, catalog freshness | Pass. Fonts regenerated from hash-verified Noto originals with lv_font_conv 1.5.3; the clock font output was unchanged. |
 | UI preview | All pages, both themes and six locales rendered with `tools/ui-preview`; layout, clipping and right-to-left order reviewed visually. The Adhan picker (English dark and light, German, Arabic, Chinese, with the preview bar idle and playing), the Fajr picker (Fajr group, **Same as other prayers**, a region, Arabic) and the AUDIO notifications page (stored, downloading, chime only, Wi-Fi off, Fajr following the Adhan, Arabic) were reviewed with both preview binaries. |
-| Flashing, hardware behavior, measurements | Not performed. |
+| Board identification (read-only) | esptool 5.4.0 over the CH340 bridge: ESP32-S3 (QFN56) revision 0.2, 16 MB quad flash, 8 MB embedded PSRAM, secure boot and flash encryption disabled. The installed application is the factory Arduino firmware (built 25 Nov 2023, ESP-IDF 5.1.1). The owner reports the relay variant. Nothing was written to the board. |
+| Flashing, hardware behavior, measurements | Not performed. The relay-to-audio rework is documented but not yet performed or verified. [Converting a relay board](HARDWARE.md#converting-a-relay-board-to-audio) |
 
 ## Provenance
 
@@ -30,7 +31,7 @@ The prayer calculator, method table and calendar arithmetic derive from InkSalah
 | Schedule and alerts | Three-day UTC agenda, windows, countdown, 60 s eligibility, monotonic NVS ledger, jump cancellation. | Restart, DST and clock-jump behavior on the device. |
 | Time and setup | Explicit time sources (none, manual, SNTP, retained across warm reset), manual entry with gap/fold rejection, 50-entry zone catalog, conservative offline suggestion, custom POSIX rules, 24-hour default and 12-hour option, setup without Wi-Fi or SD. | No battery-backed RTC on the reference board. libc handling of all catalog rules on the target. |
 | Internationalization | Ten locales, compile-time column check, English fallback, RTL Arabic, embedded font subset, coverage tool. [Internationalization](INTERNATIONALIZATION.md) | Native-speaker review; on-device clipping and glyph inspection. |
-| Hardware profiles | UNKNOWN (default), RELAY, AUDIO; central pin ownership; I²S only on AUDIO; no relay control. [Hardware](HARDWARE.md) | Physical identification, relay polarity and pre-initialization pin levels. |
+| Hardware profiles | UNKNOWN (default), RELAY, AUDIO; central pin ownership; I²S only on AUDIO; no relay control. [Hardware](HARDWARE.md) | Audio rework and speaker on the reference unit; relay driver polarity and pre-initialization pin levels. |
 | Storage and audio | Hot-swap storage manager with leases, gated I/O and status probes ([Storage](STORAGE.md)), SD mount, user-confirmed FAT32 format of unreadable cards, capacity reporting, MP3 and PCM WAV playback, embedded catalog of 231 recordings with a region picker, a separate Fajr selection and one-time previews, verified resumable SD copies with timed retries, streaming from GitHub releases with a redirect allowlist, chime, visual fallback, single media owner. [Audio](AUDIO.md) | **Blocker:** creators and licenses of the hosted recordings are not recorded; this matters most for the two preselected recordings, which every new device fetches once Wi-Fi is on. MP3 decoding load, stream start time, redirects, previews, Fajr selection, retries and stall detection, SD removal during I/O, formatting, the card-detect path, power loss and speaker compatibility untested on hardware. |
 | Configuration and security | Versioned validated preference blob, confirmed factory reset with damaged-partition recovery, RAM-only credentials, TLS verification, bounded inputs. [Security](SECURITY.md) | NVS failure handling and consent transitions on the device. Settings are not encrypted at rest. |
 | Resources | Proposed budgets for flash, PSRAM, DMA, stacks, heap and timing. | All values unmeasured. |
