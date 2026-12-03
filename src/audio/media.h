@@ -6,10 +6,11 @@
 // itself is mounted and reported by the storage manager (storage/sd_card.h).
 //
 // Sources at a prayer boundary, first match wins: the user's adhan.mp3 or
-// adhan.wav at the card root, the selected catalog recording stored on the
-// card, the same recording streamed from its GitHub release, the chime. Once a
-// source is audible, a failure ends playback instead of starting the next.
-// Scenario table: docs/AUDIO.md
+// adhan.wav at the card root (at Fajr, adhan-fajr.mp3 or adhan-fajr.wav
+// before them), the selected catalog recording stored on the card (the Fajr
+// selection at Fajr), the same recording streamed from its GitHub release, the
+// chime. Once a source is audible, a failure ends playback instead of starting
+// the next. Scenario table: docs/AUDIO.md
 
 #include <cstdint>
 #include "preferences.h"
@@ -23,19 +24,22 @@ struct MediaInfo {
     uint64_t total, free;  // Card capacity in bytes; zero when unknown
     uint8_t percent;       // Download progress while Downloading
     bool stored;           // The selected recording is on the mounted card
+    bool fajr_stored;      // The recording for Fajr is on the mounted card
     bool previewing;       // The current job is a one-time preview
     bool preview_failed;   // The latest finished preview could not play
     uint8_t previews;      // Finished previews (wraps); a change reports a result
-    bool card_full;        // The latest download did not fit on the mounted card
+    bool card_full;        // A download of the latest sync did not fit on the mounted card
 };
 
 void media_start();
-// Copies consent, volume and the selected recording; cancels current work.
+// Copies consent, volume and the selected recordings; cancels current work.
 void media_configure(const Preferences &p);
-void media_alert();
-// Looks for the selected recording on the mounted card, verifies it once per
-// mount and, with `fetch` (download consent, connectivity and a valid clock),
-// downloads it. Runs after any playback in progress.
+// Prayer alert; `fajr` selects the Fajr recording and user file.
+void media_alert(bool fajr);
+// Looks for the selected recordings (the Adhan, then a different Fajr Adhan)
+// on the mounted card, verifies each once per mount and, with `fetch`
+// (download consent, connectivity and a valid clock), downloads the missing
+// ones. Runs after any playback in progress.
 void media_sync(bool fetch);
 void media_stop();
 // Plays a recording once from the picker: `file` is an asset name, or empty for

@@ -13,25 +13,46 @@ namespace {
 // by the storage manager; Idle shows its state.
 std::atomic<MediaState> activity{MediaState::Idle};
 std::atomic<uint8_t> progress{};
-// Catalog index of the selected recording, or -1 for the chime only.
-std::atomic<int> selected{-1};
-// Mount generation and catalog index of the last copy verified on the card.
-std::atomic<uint32_t> stored_card{};
-std::atomic<int> stored_index{-1};
+// Catalog indices of the selections: the Adhan (-1 for the chime only) and
+// the Fajr Adhan (-1 to use the Adhan at Fajr too).
+std::atomic<int> selected{-1}, selected_fajr{-1};
+// Copies verified on the card, one slot per selection (0: Adhan, 1: Fajr
+// Adhan): mount generation and catalog index. Written only by the media task.
+constexpr int kSlots = 2;
+std::atomic<uint32_t> stored_card[kSlots] = {0, 0};
+std::atomic<int> stored_index[kSlots] = {-1, -1};
 std::atomic<bool> previewing{}, preview_failed{}, card_full{};
 std::atomic<uint8_t> previews{};
+
+// Recording that plays at Fajr: the Fajr selection, else the Adhan.
+int fajr_choice()
+{
+    const int fajr = selected_fajr.load();
+    return fajr >= 0 ? fajr : selected.load();
+}
+
+// A copy of recording `index` was verified on mount `card`.
+bool verified(int index, uint32_t card)
+{
+    for (int slot = 0; slot < kSlots; ++slot) {
+        if (index >= 0 && stored_index[slot].load() == index && stored_card[slot].load() == card) return true;
+    }
+    return false;
+}
 }
 MediaInfo media_info()
 {
     const StorageInfo sd = storage_info();
-    MediaInfo info{activity.load(), sd.total, sd.free, progress.load(), false, false, false, 0, false};
-    const int index = selected.load();
-    info.stored = sd.ready && index >= 0 && stored_index.load() == index && stored_card.load() == sd.generation;
+    MediaInfo info{activity.load(), sd.total, sd.free, progress.load(), false, false, false, false, 0, false};
+    const int index = selected.load(), fajr = fajr_choice();
+    info.stored = sd.ready && verified(index, sd.generation);
+    info.fajr_stored = sd.ready && verified(fajr, sd.generation);
     info.previewing = previewing.load();
     // The worker stores the result before counting; read in the opposite order.
     info.previews = previews.load();
     info.preview_failed = preview_failed.load();
-    info.card_full = sd.ready && !info.stored && card_full.load();
+    const bool complete = (index < 0 || info.stored) && (fajr < 0 || info.fajr_stored);
+    info.card_full = sd.ready && !complete && card_full.load();
     if (info.state == MediaState::Idle) {
         // Debouncing and Mounting stay Idle, which the UI shows as "SD card".
         if (sd.ready) info.state = MediaState::Ready;
@@ -102,9 +123,10 @@ enum class Action : uint8_t { Stop, Play, Sync, Preview };
 struct Job {
     Action action;
     bool fetch;        // Sync: download permitted
+    bool fajr;         // Play: the Fajr alert, which tries adhan-fajr.* first
     unsigned token;
     int64_t deadline;  // Play, Preview: latest start of audible output
-    int index;         // Preview: catalog index, or -1 for the chime
+    int index;         // Play, Preview: catalog index, or -1 for the chime
     unsigned gain;     // Preview: volume in percent
 };
 QueueHandle_t queue;
@@ -116,19 +138,18 @@ void publish(MediaState state) { activity = state; }
 bool started() { return activity.load() == MediaState::Playing; }
 
 // Replaces any queued job and cancels the running one. Returns its token.
-unsigned submit(Action action, int index = -1, unsigned gain = 0)
+unsigned submit(Action action, int index = -1, unsigned gain = 0, bool fajr = false)
 {
     if (!queue) return 0;
-    Job job{action, false, ++generation, esp_timer_get_time() + kStartBudgetUs, index, gain};
+    Job job{action, false, fajr, ++generation, esp_timer_get_time() + kStartBudgetUs, index, gain};
     xQueueOverwrite(queue, &job);
     return job.token;
 }
 
-const AdhanRecording *recording()
-{
-    const int index = selected.load();
-    return index >= 0 ? adhan_recording_at(size_t(index)) : nullptr;
-}
+// A sync that runs after the current work; it never cancels a job.
+Job sync_job(bool fetch) { return Job{Action::Sync, fetch, false, generation.load(), 0, -1, 0}; }
+
+const AdhanRecording *recording_at(int index) { return index >= 0 ? adhan_recording_at(size_t(index)) : nullptr; }
 
 // ---------------------------------------------------------------------------
 // Sources: a file on the card or an HTTPS response body
@@ -491,11 +512,19 @@ Digest check_digest(FILE *file, const AdhanRecording &rec, const Job &job)
     return result;
 }
 
-void mark_stored(uint32_t card, const AdhanRecording &rec)
+void mark_stored(int slot, uint32_t card, const AdhanRecording &rec)
 {
-    stored_index = -1;
-    stored_card = card;
-    stored_index = adhan_index(&rec);
+    stored_index[slot] = -1;  // Never a new card with the old index
+    stored_card[slot] = card;
+    stored_index[slot] = adhan_index(&rec);
+}
+
+// Progress of the downloads of one sync: bytes of the recordings before the
+// current one and of all of them.
+uint32_t progress_done, progress_total;
+void report_progress(uint32_t offset)
+{
+    progress = uint8_t((uint64_t(progress_done) + offset) * 100 / std::max<uint32_t>(progress_total, 1));
 }
 
 // Finds the selected recording on the card and, when permitted, downloads it.
@@ -505,15 +534,16 @@ void mark_stored(uint32_t card, const AdhanRecording &rec)
 // the prefix must match it byte for byte. A complete staging file with the
 // wrong digest is set aside as <digest>.bad (kept for inspection) so that the
 // next attempt starts over; a conflicting final file is never touched.
-bool sync(const AdhanRecording &rec, const Job &job)
+bool sync(int slot, const AdhanRecording &rec, const Job &job)
 {
     // Held for the whole transfer: removal makes valid() false and every file
     // call fail fast; leaving this scope closes the files, then the lease.
     StorageLease lease = StorageLease::acquire();
     if (!lease) return false;
-    card_full = false;
-    const int index = adhan_index(&rec);
-    if (stored_card.load() == lease.generation() && stored_index.load() == index) return true;
+    if (verified(adhan_index(&rec), lease.generation())) {
+        mark_stored(slot, lease.generation(), rec);  // Also when the other slot holds it
+        return true;
+    }
     char relative[kAdhanCardPathCapacity];
     Path path, stage, bad, folder;
     if (!adhan_card_path(relative, sizeof(relative), rec, ".mp3") || !storage_path(path, sizeof(path), relative) ||
@@ -527,7 +557,7 @@ bool sync(const AdhanRecording &rec, const Job &job)
         existing.file = fopen(path, "rb");
         if (existing.file) {
             const Digest check = check_digest(existing.file, rec, job);
-            if (check == Digest::Match) mark_stored(lease.generation(), rec);
+            if (check == Digest::Match) mark_stored(slot, lease.generation(), rec);
             else if (check == Digest::Mismatch) ESP_LOGW(kTag, "%s does not match the catalog; left in place", path);
             return check == Digest::Match;
         }
@@ -559,7 +589,7 @@ bool sync(const AdhanRecording &rec, const Job &job)
             publish(MediaState::Downloading);
             uint8_t chunk[1024], prior[1024];
             uint32_t offset = status == 206 ? have : 0;
-            progress = uint8_t(uint64_t(offset) * 100 / rec.bytes);
+            report_progress(offset);
             while (offset < rec.bytes && current(job) && lease.valid()) {
                 const size_t n = std::min<size_t>(rec.bytes - offset, sizeof(chunk));
                 if (!remote.read(chunk, n, job)) break;
@@ -571,7 +601,7 @@ bool sync(const AdhanRecording &rec, const Job &job)
                     if (fwrite(chunk + prefix, 1, n - prefix, f) != n - prefix) break;
                 }
                 offset += n;
-                progress = uint8_t(uint64_t(offset) * 100 / rec.bytes);
+                report_progress(offset);
             }
             if (offset == rec.bytes && !fflush(f) && !fsync(fd)) check = check_digest(f, rec, job);
         }
@@ -585,7 +615,7 @@ bool sync(const AdhanRecording &rec, const Job &job)
     }
     // FatFs f_rename fails if the destination already exists.
     if (check != Digest::Match || rename(stage, path) != 0) return false;
-    mark_stored(lease.generation(), rec);
+    mark_stored(slot, lease.generation(), rec);
     ESP_LOGI(kTag, "Stored %s", rec.file);
     return true;
 }
@@ -604,13 +634,18 @@ bool chime(Output &out, const Job &job)
     return out.drain(job);
 }
 
-// The selected recording from the copy verified on this mount. sync() runs on
-// this task, so the stored pair cannot change while it is read.
+// A recording from a copy verified on this mount. sync() runs on this task,
+// so the stored pairs cannot change while they are read.
 bool play_stored(const AdhanRecording &rec, Output &out, const Job &job)
 {
     char relative[kAdhanCardPathCapacity];
-    return stored_index.load() == adhan_index(&rec) && adhan_card_path(relative, sizeof(relative), rec, ".mp3") &&
-           card_play(relative, rec.bytes, stored_card.load(), true, out, job);
+    if (!adhan_card_path(relative, sizeof(relative), rec, ".mp3")) return false;
+    for (int slot = 0; slot < kSlots; ++slot) {
+        if (stored_index[slot].load() != adhan_index(&rec)) continue;
+        if (card_play(relative, rec.bytes, stored_card[slot].load(), true, out, job)) return true;
+        if (started()) return false;
+    }
+    return false;
 }
 
 bool play_stream(const AdhanRecording &rec, Output &out, const Job &job)
@@ -633,11 +668,13 @@ bool notify(const Job &job)
     if (!current(job) || late(job)) return false;
     Output out{volume.load()};
     const auto ended = [&] { return started() || !current(job); };
-    if (card_play("adhan.mp3", 0, 0, true, out, job)) return true;
-    if (ended()) return false;
-    if (card_play("adhan.wav", 0, 0, false, out, job)) return true;
-    if (ended()) return false;
-    if (const AdhanRecording *rec = recording()) {
+    // The user's own recordings; at Fajr a Fajr file comes first.
+    constexpr const char *kOwn[] = {"adhan-fajr.mp3", "adhan-fajr.wav", "adhan.mp3", "adhan.wav"};
+    for (size_t i = job.fajr ? 0 : 2; i < sizeof(kOwn) / sizeof(kOwn[0]); ++i) {
+        if (card_play(kOwn[i], 0, 0, i % 2 == 0, out, job)) return true;
+        if (ended()) return false;
+    }
+    if (const AdhanRecording *rec = recording_at(job.index)) {
         if (play_stored(*rec, out, job)) return true;
         if (ended()) return false;
         if (streaming && play_stream(*rec, out, job)) return true;
@@ -673,7 +710,7 @@ void worker(void *)
             if (!retry_at || esp_timer_get_time() < retry_at) continue;
             retry_at = 0;
             if (!sync_fetch) continue;  // No longer permitted; a later trigger restarts.
-            job = Job{Action::Sync, true, generation.load(), 0, -1, 0};
+            job = sync_job(true);
         }
         if (job.action == Action::Sync && sync_restart.exchange(false)) {
             failures = 0;
@@ -695,29 +732,45 @@ void worker(void *)
                 preview_failed = !ok && current(job);  // Superseded is not failed.
                 ++previews;
                 break;
-            case Action::Sync:
-                if (const AdhanRecording *rec = recording()) {
-                    sync_wanted = true;  // Also for a timed retry: an interrupted sync runs again.
-                    progress = 0;
-                    ok = sync(*rec, job);
-                    if (ok) {
-                        storage_refresh_capacity();
-                        failures = 0;
-                    } else if (current(job) && job.fetch && storage_info().ready) {
-                        constexpr size_t steps = sizeof(kRetryUs) / sizeof(kRetryUs[0]);
-                        retry_at = esp_timer_get_time() + kRetryUs[std::min<size_t>(failures, steps - 1)];
-                        ++failures;
-                        ESP_LOGW(kTag, "Download of %s failed; retry %u in %lld s", rec->file, failures,
-                                 (long long)((retry_at - esp_timer_get_time()) / 1000000));
-                    }
-                } else {
+            case Action::Sync: {
+                // The Adhan, then the Fajr Adhan when it is a different recording.
+                const int index = selected.load(), fajr = fajr_choice();
+                const AdhanRecording *targets[kSlots] = {recording_at(index),
+                                                         fajr != index ? recording_at(fajr) : nullptr};
+                if (!targets[0] && !targets[1]) {
                     publish(MediaState::NoSource);
                     sync_wanted = false;
                     continue;
                 }
+                sync_wanted = true;  // Also for a timed retry: an interrupted sync runs again.
+                card_full = false;   // Reported again by the attempt that does not fit
+                progress = 0;
+                progress_done = progress_total = 0;
+                for (const AdhanRecording *rec : targets) progress_total += rec ? rec->bytes : 0;
+                bool any = false;
+                const AdhanRecording *failed = nullptr;
+                for (int slot = 0; slot < kSlots && current(job); ++slot) {
+                    if (!targets[slot]) continue;
+                    // A recording that fails is retried later; the other still runs now.
+                    if (sync(slot, *targets[slot], job)) any = true;
+                    else if (!failed) failed = targets[slot];
+                    progress_done += targets[slot]->bytes;
+                }
+                ok = !failed && current(job);
+                if (any) storage_refresh_capacity();
+                if (ok) {
+                    failures = 0;
+                } else if (current(job) && job.fetch && storage_info().ready) {
+                    constexpr size_t steps = sizeof(kRetryUs) / sizeof(kRetryUs[0]);
+                    retry_at = esp_timer_get_time() + kRetryUs[std::min<size_t>(failures, steps - 1)];
+                    ++failures;
+                    ESP_LOGW(kTag, "Download of %s failed; retry %u in %lld s", failed->file, failures,
+                             (long long)((retry_at - esp_timer_get_time()) / 1000000));
+                }
                 // Finished, successfully or not; a cancelled sync stays wanted.
                 if (current(job)) sync_wanted = false;
                 break;
+            }
             case Action::Stop: break;
             }
             if (current(job)) publish(ok ? MediaState::Idle : MediaState::Failed);
@@ -725,7 +778,7 @@ void worker(void *)
             alert_done = job.token;  // Superseded before it started
         }
         if (sync_wanted && uxQueueMessagesWaiting(queue) == 0) {
-            Job again{Action::Sync, sync_fetch.load(), generation.load(), 0, -1, 0};
+            const Job again = sync_job(sync_fetch.load());
             xQueueSend(queue, &again, 0);
         }
     }
@@ -745,11 +798,13 @@ void media_configure(const Preferences &p)
 {
     muted = p.muted; volume = p.volume; streaming = p.streaming; downloads = p.downloads;
     selected = adhan_index(adhan_find(p.adhan));
+    selected_fajr = adhan_index(adhan_find(p.fajr_adhan));
     submit(Action::Stop);
 }
-void media_alert()
+void media_alert(bool fajr)
 {
-    if (!muted && volume) alert_token = submit(Action::Play);
+    // The recording is chosen now; a later change of selection cancels the job.
+    if (!muted && volume) alert_token = submit(Action::Play, fajr ? fajr_choice() : selected.load(), 0, fajr);
 }
 void media_sync(bool fetch)
 {
@@ -759,7 +814,7 @@ void media_sync(bool fetch)
     sync_restart = true;
     // Waits behind playback and never interrupts a prayer. While another job
     // is queued, the worker starts the sync after that job.
-    Job job{Action::Sync, fetch, generation.load(), 0, -1, 0};
+    const Job job = sync_job(fetch);
     xQueueSend(queue, &job, 0);
 }
 void media_preview(const char *file, uint8_t level)
@@ -787,7 +842,7 @@ namespace nuros {
 // card and reports its capacity; nothing else touches it here.
 void media_start() {}
 void media_configure(const Preferences &) {}
-void media_alert() {}
+void media_alert(bool) {}
 void media_sync(bool) {}
 void media_preview(const char *, uint8_t) {}
 void media_stop_preview() {}

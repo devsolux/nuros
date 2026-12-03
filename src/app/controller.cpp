@@ -99,9 +99,9 @@ Result apply(Command &cmd)
 void dispatch(Command &cmd)
 {
     if (cmd.request == Request::Preview) {
-        // Picker: hear the tapped recording once (asset name and volume of the draft).
-        if (adhan_selection_valid(cmd.prefs.adhan, sizeof(cmd.prefs.adhan)) && cmd.prefs.volume <= 100) {
-            media_preview(cmd.prefs.adhan, cmd.prefs.volume);
+        // Picker: hear the tapped recording once at the draft's volume.
+        if (adhan_selection_valid(cmd.preview, sizeof(cmd.preview)) && cmd.prefs.volume <= 100) {
+            media_preview(cmd.preview, cmd.prefs.volume);
         }
         return;
     }
@@ -123,7 +123,7 @@ void dispatch(Command &cmd)
     case Request::Rescan: storage_rescan(); break;
     case Request::Download: media_sync(state.prefs.downloads && state.online && state.clock_ok); break;
     case Request::Stop: media_stop(); break;
-    case Request::TestSound: media_alert(); break;
+    case Request::TestSound: media_alert(false); break;
     case Request::FormatCard:
         // Destructive: only for the card the user confirmed (token and CID).
         if (!storage_format(cmd.storage_token)) state.result = Result::Invalid;
@@ -150,7 +150,7 @@ void dispatch_alert(time_t now)
         }
         last_alert = due.key;
         visual_until = esp_timer_get_time() + (kAlertWindowSeconds - due.age) * 1000000LL;
-        media_alert();
+        media_alert(due.slot == int(PrayerTimeSlot::Fajr));
     }
     if (due.key == last_alert && esp_timer_get_time() < visual_until) state.alert = due.slot;
 }
@@ -261,10 +261,10 @@ void run(void *parameter)
     media_start();
 
     const bool watchdog = esp_task_wdt_add(nullptr) == ESP_OK;
-    // Last card, download permission and selection handed to the media task.
+    // Last card, download permission and selections handed to the media task.
     uint32_t synced_card = 0;
     bool synced_fetch = false, sync_requested = false;
-    char synced_adhan[kAdhanFileCapacity] = "";
+    char synced_adhan[kAdhanFileCapacity] = "", synced_fajr[kAdhanFileCapacity] = "";
     int64_t diagnostics_at = esp_timer_get_time();
     for (;;) {
         Command cmd{};
@@ -276,20 +276,22 @@ void run(void *parameter)
         if (station_take_time_sync()) mark_time(TimeSource::Network);
         tick();
         state.online = station_online();
-        // Offline first: look for the selected recording on every mounted card
-        // (including one swapped while running) and download it when the user
-        // consented, the station is online and the clock is valid for TLS.
-        // Requested once per change of card, selection or download permission.
+        // Offline first: look for the selected recordings on every mounted card
+        // (including one swapped while running) and download them when the
+        // user consented, the station is online and the clock is valid for
+        // TLS. Requested once per change of card, selection or permission.
         const StorageInfo card = storage_info();
         const bool fetch = state.prefs.downloads && state.online && state.clock_ok;
         if (card.generation != synced_card || fetch != synced_fetch ||
-            std::strncmp(state.prefs.adhan, synced_adhan, sizeof(synced_adhan)) != 0) {
+            std::strncmp(state.prefs.adhan, synced_adhan, sizeof(synced_adhan)) != 0 ||
+            std::strncmp(state.prefs.fajr_adhan, synced_fajr, sizeof(synced_fajr)) != 0) {
             synced_card = card.generation;
             synced_fetch = fetch;
             std::memcpy(synced_adhan, state.prefs.adhan, sizeof(synced_adhan));
+            std::memcpy(synced_fajr, state.prefs.fajr_adhan, sizeof(synced_fajr));
             sync_requested = false;
         }
-        if (card.ready && state.prefs.adhan[0] && !sync_requested) {
+        if (card.ready && (state.prefs.adhan[0] || state.prefs.fajr_adhan[0]) && !sync_requested) {
             media_sync(fetch);
             sync_requested = true;
         }

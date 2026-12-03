@@ -14,7 +14,7 @@
 
 namespace nuros {
 
-constexpr uint32_t kPreferencesSchema = 2;
+constexpr uint32_t kPreferencesSchema = 3;
 constexpr uint8_t kMinimumBrightness = 10;
 constexpr uint8_t kMaximumIdleMinutes = 60;
 
@@ -45,6 +45,9 @@ struct Preferences {
     // Selected catalog recording: its release asset name, or empty for the
     // chime only. A name this firmware does not list also means the chime.
     char adhan[kAdhanFileCapacity] = NUROS_DEFAULT_ADHAN;
+    // Recording for Fajr: an asset name, or empty to use `adhan` at Fajr too.
+    // A name this firmware does not list also means `adhan`.
+    char fajr_adhan[kAdhanFileCapacity] = NUROS_DEFAULT_FAJR_ADHAN;
 };
 static_assert(std::is_trivially_copyable<Preferences>::value, "stored as a blob");
 

@@ -25,6 +25,7 @@ struct Command {
     int hour{}, minute{};
     bool manual{};
     uint32_t storage_token{};  // FormatCard: StorageInfo::card_token confirmed by the user
+    char preview[kAdhanFileCapacity]{};  // Preview: asset name, or empty for the chime
 };
 
 enum class Result : uint8_t { Ok, Invalid, Clock, Storage, Wifi };

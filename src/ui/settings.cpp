@@ -57,8 +57,11 @@ bool format_view_busy;     // The page shows the progress view
 bool device_formattable;   // The Device page shows the format action
 
 bool time_dirty;
-// Region shown by the Adhan picker; -1 selects the region of the current choice.
+// Group shown by the Adhan picker, an index into its dropdown; -1 selects the
+// group of the current choice. The Fajr picker edits the Fajr selection and
+// lists the recordings labelled Fajr as its first group.
 int picker_region = -1;
+bool picker_fajr;
 // One-time preview from the picker. `preview_base` is MediaInfo::previews when
 // the request was sent; a later value carries its result.
 bool preview_sent, preview_offline;
@@ -738,30 +741,52 @@ void mark_choice(lv_obj_t *item, bool chosen)
     else lv_obj_remove_local_style_prop(item, LV_STYLE_BG_COLOR, LV_PART_MAIN);
 }
 
-// Plays the choice once. A recording that is neither the verified copy on the
-// card nor reachable online cannot play, which the picker says right away.
+// Selection the picker edits; both hold kAdhanFileCapacity bytes.
+char *picker_choice() { return picker_fajr ? draft.prefs.fajr_adhan : draft.prefs.adhan; }
+static_assert(sizeof(Preferences::adhan) == sizeof(Preferences::fajr_adhan), "one picker for both");
+unsigned picker_groups() { return unsigned(adhan_region_count()) + (picker_fajr ? 1u : 0u); }
+
+// Saved recording that plays at Fajr: the Fajr selection, else the Adhan.
+const AdhanRecording *saved_fajr()
+{
+    const AdhanRecording *fajr = adhan_find(state.prefs.fajr_adhan);
+    return fajr ? fajr : adhan_find(state.prefs.adhan);
+}
+
+// The recording has a copy verified on the mounted card.
+bool on_card(const AdhanRecording &recording)
+{
+    return (state.media.stored && &recording == adhan_find(state.prefs.adhan)) ||
+           (state.media.fajr_stored && &recording == saved_fajr());
+}
+
+// Plays a recording (nullptr: the chime) once. One that is neither verified on
+// the card nor reachable online cannot play, which the picker says right away.
 void start_preview(const AdhanRecording *recording)
 {
-    const bool local = !recording || (std::strcmp(recording->file, state.prefs.adhan) == 0 && state.media.stored);
+    const bool local = !recording || on_card(*recording);
     preview_offline = !local && !state.online;
     preview_sent = !preview_offline;
     preview_base = state.media.previews;
-    media_request(preview_offline ? Request::StopPreview : Request::Preview);
+    if (preview_offline) media_request(Request::StopPreview);
+    else media_request(Request::Preview, recording ? recording->file : "");
 }
 
 // Selects a row in the draft (Save commits it) and plays it once. The picker
-// stays open so that several recordings can be compared.
+// stays open so that several recordings can be compared. The first row of the
+// Fajr picker uses the Adhan of the other prayers, so that one plays.
 void select_recording(lv_event_t *event)
 {
     const intptr_t key = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
     const AdhanRecording *recording = key > 0 ? adhan_recording_at(size_t(key - 1)) : nullptr;
-    std::memset(draft.prefs.adhan, 0, sizeof(draft.prefs.adhan));
-    if (recording) snprintf(draft.prefs.adhan, sizeof(draft.prefs.adhan), "%s", recording->file);
+    char *choice = picker_choice();
+    std::memset(choice, 0, kAdhanFileCapacity);
+    if (recording) snprintf(choice, kAdhanFileCapacity, "%s", recording->file);
     lv_obj_t *item = lv_event_get_current_target_obj(event);
     if (w.chosen_row && w.chosen_row != item) mark_choice(w.chosen_row, false);
     mark_choice(item, true);
     w.chosen_row = item;
-    start_preview(recording);
+    start_preview(recording || !picker_fajr ? recording : adhan_find(draft.prefs.adhan));
 }
 
 void stop_preview(lv_event_t *) { media_request(Request::StopPreview); }
@@ -777,19 +802,27 @@ lv_obj_t *choice_row(lv_obj_t *parent, const char *title, const AdhanRecording *
     return item;
 }
 
-// Lists the chime and the recordings of the shown region (at most one
-// region's rows exist at a time) and scrolls the current choice into view.
+// Lists the first choice (the chime, or for Fajr the Adhan of the other
+// prayers) and the recordings of the shown group (at most one group's rows
+// exist at a time), then scrolls the current choice into view.
 void fill_recordings()
 {
     lv_obj_clean(w.recordings);
-    const AdhanRegion *region = adhan_region_at(size_t(picker_region));
-    const AdhanRecording *current = adhan_find(draft.prefs.adhan);
-    lv_obj_t *focus = choice_row(w.recordings, t(Text::AdhanChime), nullptr, !current, 0);
-    w.chosen_row = current ? nullptr : focus;  // The choice may be in another region.
-    for (unsigned i = 0; region && i < region->count; ++i) {
-        const size_t index = size_t(region->first) + i;
+    const bool fajr_group = picker_fajr && picker_region == 0;
+    const AdhanRegion *region = fajr_group ? nullptr : adhan_region_at(size_t(picker_region) - (picker_fajr ? 1 : 0));
+    size_t first = 0, count = fajr_group ? adhan_recording_count() : 0;
+    if (region) {
+        first = region->first;
+        count = region->count;
+    }
+    const AdhanRecording *current = adhan_find(picker_choice());
+    lv_obj_t *focus = choice_row(w.recordings, t(picker_fajr ? Text::AdhanSameAsOthers : Text::AdhanChime), nullptr,
+                                 !current, 0);
+    w.chosen_row = current ? nullptr : focus;  // The choice may be in another group.
+    for (size_t index = first; index < first + count; ++index) {
         const AdhanRecording *recording = adhan_recording_at(index);
         if (!recording) break;
+        if (fajr_group && !adhan_is_fajr(*recording)) continue;
         lv_obj_t *item = choice_row(w.recordings, recording_title(*recording), recording, recording == current,
                                     intptr_t(index) + 1);
         if (recording == current) focus = w.chosen_row = item;
@@ -806,25 +839,34 @@ void region_changed(lv_event_t *event)
 
 void build_adhan(lv_obj_t *body)
 {
-    const AdhanRecording *current = adhan_find(draft.prefs.adhan);
-    if (picker_region < 0 || size_t(picker_region) >= adhan_region_count()) picker_region = current ? current->region : 0;
+    const AdhanRecording *current = adhan_find(picker_choice());
+    if (picker_region < 0 || unsigned(picker_region) >= picker_groups()) {
+        // A Fajr choice opens the Fajr group, unless it is not labelled Fajr.
+        if (!picker_fajr) picker_region = current ? current->region : 0;
+        else picker_region = current && !adhan_is_fajr(*current) ? current->region + 1 : 0;
+    }
     lv_obj_set_style_pad_row(body, 8, 0);
     lv_obj_t *box = card(body);
     text(box, t(Text::Region), &style_muted);
-    // Region name and number of recordings, e.g. "North Africa · 40".
+    // Group name and number of recordings, e.g. "North Africa · 40".
     static char options[1024];
     options[0] = 0;
+    if (picker_fajr) {
+        unsigned fajr = 0;
+        for (size_t i = 0; i < adhan_recording_count(); ++i) fajr += adhan_is_fajr(*adhan_recording_at(i)) ? 1 : 0;
+        snprintf(options, sizeof(options), "%s \u00B7 %u", t(Text::FajrRecordings), fajr);
+    }
     for (size_t i = 0; i < adhan_region_count(); ++i) {
         const AdhanRegion *region = adhan_region_at(i);
         const size_t used = std::strlen(options);
-        snprintf(options + used, sizeof(options) - used, "%s%s \u00B7 %u", i ? "\n" : "", region_name(*region),
+        snprintf(options + used, sizeof(options) - used, "%s%s \u00B7 %u", used ? "\n" : "", region_name(*region),
                  unsigned(region->count));
     }
     w.region = dropdown(box, options, unsigned(picker_region));
     lv_obj_add_event_cb(w.region, region_changed, LV_EVENT_VALUE_CHANGED, nullptr);
     w.recordings = column(body, 8);
     fill_recordings();
-    lv_obj_t *hint = wrapped_text(body, t(Text::AdhanUserFile), &style_muted);
+    lv_obj_t *hint = wrapped_text(body, t(picker_fajr ? Text::FajrUserFile : Text::AdhanUserFile), &style_muted);
     lv_obj_set_style_pad_top(hint, 4, 0);
     // Preview bar below the scrolling list, like the setup footer, so the
     // status and Stop stay visible next to the tapped row: hint, playing,
@@ -844,16 +886,21 @@ void build_adhan(lv_obj_t *body)
     if (focus) lv_obj_scroll_to_view_recursive(focus, LV_ANIM_OFF);
 }
 
-// Where the saved recording will play from. Empty for the chime and while the
-// draft holds an unsaved choice.
+// Where the saved recordings (the Adhan and the one for Fajr) will play from.
+// Empty for the chime only and while the draft holds an unsaved choice.
 void adhan_status_text(char *out, size_t size)
 {
     out[0] = 0;
-    if (!adhan_find(state.prefs.adhan) || std::strcmp(state.prefs.adhan, draft.prefs.adhan) != 0) return;
+    const AdhanRecording *general = adhan_find(state.prefs.adhan), *fajr = saved_fajr();
+    if ((!general && !fajr) || std::strcmp(state.prefs.adhan, draft.prefs.adhan) != 0 ||
+        std::strcmp(state.prefs.fajr_adhan, draft.prefs.fajr_adhan) != 0) {
+        return;
+    }
     const MediaInfo &m = state.media;
+    const bool stored = (!general || m.stored) && (!fajr || m.fajr_stored);
     Text status = Text::AdhanConsent;
     if (m.state == MediaState::Downloading) status = Text::Downloading;
-    else if (m.stored) status = Text::AdhanStored;
+    else if (stored) status = Text::AdhanStored;
     else if (m.card_full) status = Text::AdhanNoSpace;
     else if (!state.prefs.wifi && (state.prefs.downloads || state.prefs.streaming)) status = Text::AdhanWifi;
     else if (state.prefs.downloads && state.storage.ready) status = Text::AdhanPending;
@@ -872,12 +919,21 @@ void media_action(lv_event_t *event)
 #ifdef NUROS_BOARD_AUDIO
 Text collect_alerts();
 
-void open_adhan(lv_event_t *)
+// Opens the picker for the Adhan (user data nullptr) or the Fajr Adhan.
+void open_adhan(lv_event_t *event)
 {
     collect_alerts();  // Keep unsaved switches and the volume in the draft.
-    picker_region = -1;
-    preview_sent = preview_offline = false;
+    settings_select_picker(lv_event_get_user_data(event) != nullptr);
     show(Page::Adhan);
+}
+
+// One selection on the notifications page: title, group and size.
+void adhan_entry(lv_obj_t *body, const char *title, const char *subtitle, const AdhanRecording *chosen, bool fajr)
+{
+    lv_obj_t *entry = list_row(body, LV_SYMBOL_AUDIO, title, subtitle, open_adhan,
+                               fajr ? reinterpret_cast<void *>(intptr_t(1)) : nullptr);
+    if (chosen) size_label(entry, chosen->bytes);
+    text(entry, locale_rtl(draft.prefs.locale) ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT, &style_muted);
 }
 #endif
 
@@ -902,10 +958,15 @@ void build_alerts(lv_obj_t *body)
     section(body, Text::Adhan);
     const AdhanRecording *chosen = adhan_find(draft.prefs.adhan);
     const AdhanRegion *region = chosen ? adhan_region_at(chosen->region) : nullptr;
-    lv_obj_t *entry = list_row(body, LV_SYMBOL_AUDIO, chosen ? recording_title(*chosen) : t(Text::AdhanChime),
-                               region ? region_name(*region) : nullptr, open_adhan, nullptr);
-    if (chosen) size_label(entry, chosen->bytes);
-    text(entry, locale_rtl(draft.prefs.locale) ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT, &style_muted);
+    adhan_entry(body, chosen ? recording_title(*chosen) : t(Text::AdhanChime), region ? region_name(*region) : nullptr,
+                chosen, false);
+    // Fajr: its own recording, or the one above ("Fajr · Arabian Peninsula").
+    const AdhanRecording *fajr = adhan_find(draft.prefs.fajr_adhan);
+    const AdhanRegion *fajr_region = fajr ? adhan_region_at(fajr->region) : nullptr;
+    char detail[96];
+    if (fajr_region) snprintf(detail, sizeof(detail), "%s \u00B7 %s", t(Text::Fajr), region_name(*fajr_region));
+    else snprintf(detail, sizeof(detail), "%s", t(Text::Fajr));
+    adhan_entry(body, fajr ? recording_title(*fajr) : t(Text::AdhanSameAsOthers), detail, fajr, true);
     w.adhan_status = wrapped_text(body, "", &style_muted);
     w.adhan_progress = lv_bar_create(body);
     lv_obj_set_size(w.adhan_progress, lv_pct(100), 8);
@@ -913,7 +974,7 @@ void build_alerts(lv_obj_t *body)
     lv_obj_set_hidden(w.adhan_progress, true);
     w.stream = switch_row(body, t(Text::Streaming), draft.prefs.streaming);
     w.download = switch_row(body, t(Text::Downloads), draft.prefs.downloads);
-    if (state.prefs.downloads && state.prefs.wifi && adhan_find(state.prefs.adhan)) {
+    if (state.prefs.downloads && state.prefs.wifi && (adhan_find(state.prefs.adhan) || saved_fajr())) {
         lv_obj_t *download = button(body, t(Text::Download), media_action,
                                     reinterpret_cast<void *>(intptr_t(Request::Download)), &style_button_secondary);
         lv_obj_set_width(download, lv_pct(100));
@@ -1181,7 +1242,7 @@ Text page_title(Page target)
     case Page::Device: return Text::Device;
     case Page::Reset: return Text::Reset;
     case Page::Format: return Text::FormatCard;
-    case Page::Adhan: return Text::Adhan;
+    case Page::Adhan: return picker_fajr ? Text::FajrAdhan : Text::Adhan;
     }
     return Text::Settings;
 }
@@ -1217,10 +1278,18 @@ void storage_size_text(char *out, size_t size, uint64_t bytes)
     }
 }
 
+void settings_select_picker(bool fajr)
+{
+    picker_fajr = fajr;
+    picker_region = -1;
+    preview_sent = preview_offline = false;
+}
+
 void settings_reset_state()
 {
     time_dirty = false;
     picker_region = -1;
+    picker_fajr = false;
     preview_sent = preview_offline = false;
 }
 

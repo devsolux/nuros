@@ -528,11 +528,14 @@ bool send(Request request, uint32_t storage_token)
     return true;
 }
 
-void media_request(Request request)
+void media_request(Request request, const char *preview)
 {
     media_command = {};
     media_command.request = request;
-    if (request == Request::Preview) media_command.prefs = draft.prefs;  // Never the credentials
+    if (request == Request::Preview) {
+        media_command.prefs = draft.prefs;  // Volume of the draft; never the credentials
+        snprintf(media_command.preview, sizeof(media_command.preview), "%s", preview ? preview : "");
+    }
     media_owed = !controller_send(media_command);
 }
 
