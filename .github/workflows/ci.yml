@@ -1,0 +1,28 @@
+name: Checks
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: cmake -S test -B build/host-tests
+      - run: cmake --build build/host-tests --parallel
+      - run: ctest --test-dir build/host-tests --output-on-failure
+      - run: python3 test/documentation_links_test.py
+      - run: python3 tools/check_font_coverage.py
+
+  firmware:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [nuros-unknown, nuros-relay, nuros-audio]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install platformio==6.2.0
+      - run: pio run -e "${{ matrix.profile }}"
