@@ -322,6 +322,62 @@ MESSAGE(ResetHint,
     "Pengaturan salat dan riwayat pengingat akan dihapus. File di kartu SD tetap tersimpan.",
     "礼拜设置和提醒记录将被清除，存储卡上的文件将保留。")
 
+// microSD format recovery
+MESSAGE(SdUnsupported,
+    "Unsupported card format", "Kartenformat nicht unterstützt", "Format de carte non pris en charge",
+    "Formato della scheda non supportato", "Kaartformaat niet ondersteund", "Formato de tarjeta no compatible",
+    "Kart biçimi desteklenmiyor", "تنسيق البطاقة غير مدعوم", "Format kartu tidak didukung", "不支持的存储卡格式")
+MESSAGE(SdDamaged,
+    "Card file system damaged", "Dateisystem der Karte beschädigt", "Système de fichiers de la carte endommagé",
+    "File system della scheda danneggiato", "Bestandssysteem van de kaart beschadigd",
+    "Sistema de archivos de la tarjeta dañado", "Kartın dosya sistemi bozuk", "نظام ملفات البطاقة تالف",
+    "Sistem file kartu rusak", "存储卡文件系统已损坏")
+MESSAGE(SdFormatOffer,
+    "Format the card to FAT32 to use it with NurOS. Formatting erases all files on it.",
+    "Formatieren Sie die Karte als FAT32, um sie mit NurOS zu verwenden. Dabei werden alle Dateien darauf gelöscht.",
+    "Formatez la carte en FAT32 pour l’utiliser avec NurOS. Le formatage efface tous ses fichiers.",
+    "Formatta la scheda in FAT32 per usarla con NurOS. La formattazione cancella tutti i file.",
+    "Formatteer de kaart als FAT32 om hem met NurOS te gebruiken. Formatteren wist alle bestanden erop.",
+    "Formatea la tarjeta en FAT32 para usarla con NurOS. El formateo borra todos sus archivos.",
+    "Kartı NurOS ile kullanmak için FAT32 olarak biçimlendirin. Biçimlendirme karttaki tüm dosyaları siler.",
+    "لاستخدام البطاقة مع NurOS، هيّئها بنظام FAT32. تمحو التهيئة جميع الملفات عليها.",
+    "Format kartu ke FAT32 agar dapat digunakan dengan NurOS. Memformat akan menghapus semua file di dalamnya.",
+    "将存储卡格式化为 FAT32 后即可在 NurOS 中使用。格式化会删除卡上的所有文件。")
+MESSAGE(FormatCard,
+    "Format card", "Karte formatieren", "Formater la carte", "Formatta scheda", "Kaart formatteren",
+    "Formatear tarjeta", "Kartı biçimlendir", "تهيئة البطاقة", "Format kartu", "格式化存储卡")
+MESSAGE(NotNow,
+    "Not now", "Nicht jetzt", "Plus tard", "Non ora", "Niet nu",
+    "Ahora no", "Şimdi değil", "ليس الآن", "Nanti saja", "暂不")
+MESSAGE(FormatConfirm,
+    "Format this SD card?", "Diese SD-Karte formatieren?", "Formater cette carte SD ?", "Formattare questa scheda SD?",
+    "Deze SD-kaart formatteren?", "¿Formatear esta tarjeta SD?", "Bu SD kart biçimlendirilsin mi?",
+    "هل تريد تهيئة بطاقة الذاكرة هذه؟", "Format kartu SD ini?", "要格式化这张存储卡吗？")
+MESSAGE(FormatHint,
+    "All files on the card will be permanently erased. NurOS creates a FAT32 file system (FAT16 on cards up to 2 GB).",
+    "Alle Dateien auf der Karte werden endgültig gelöscht. NurOS erstellt ein FAT32-Dateisystem (FAT16 bei Karten bis 2 GB).",
+    "Tous les fichiers de la carte seront définitivement effacés. NurOS crée un système de fichiers FAT32 (FAT16 pour les cartes jusqu’à 2 Go).",
+    "Tutti i file sulla scheda verranno cancellati definitivamente. NurOS crea un file system FAT32 (FAT16 sulle schede fino a 2 GB).",
+    "Alle bestanden op de kaart worden definitief gewist. NurOS maakt een FAT32-bestandssysteem (FAT16 op kaarten tot 2 GB).",
+    "Todos los archivos de la tarjeta se borrarán de forma permanente. NurOS crea un sistema de archivos FAT32 (FAT16 en tarjetas de hasta 2 GB).",
+    "Karttaki tüm dosyalar kalıcı olarak silinir. NurOS bir FAT32 dosya sistemi oluşturur (2 GB’a kadar kartlarda FAT16).",
+    "ستُمحى جميع الملفات على البطاقة نهائيًا. ينشئ NurOS نظام ملفات FAT32، أو FAT16 للبطاقات حتى 2 غيغابايت.",
+    "Semua file di kartu akan dihapus permanen. NurOS membuat sistem file FAT32 (FAT16 untuk kartu hingga 2 GB).",
+    "卡上的所有文件将被永久删除。NurOS 将创建 FAT32 文件系统（2 GB 及以下的卡使用 FAT16）。")
+MESSAGE(Formatting,
+    "Formatting… Do not remove the card.", "Wird formatiert … Karte nicht entnehmen.",
+    "Formatage en cours… Ne retirez pas la carte.", "Formattazione in corso… Non rimuovere la scheda.",
+    "Bezig met formatteren… Verwijder de kaart niet.", "Formateando… No retires la tarjeta.",
+    "Biçimlendiriliyor… Kartı çıkarmayın.", "جارٍ التهيئة… لا تُخرج البطاقة.", "Memformat… Jangan lepaskan kartu.",
+    "正在格式化…请勿取出存储卡。")
+MESSAGE(Formatted,
+    "Card formatted", "Karte formatiert", "Carte formatée", "Scheda formattata", "Kaart geformatteerd",
+    "Tarjeta formateada", "Kart biçimlendirildi", "تمت تهيئة البطاقة", "Kartu telah diformat", "存储卡已格式化")
+MESSAGE(FormatFailed,
+    "Formatting failed", "Formatierung fehlgeschlagen", "Échec du formatage", "Formattazione non riuscita",
+    "Formatteren mislukt", "Error al formatear", "Biçimlendirme başarısız", "فشلت التهيئة", "Gagal memformat",
+    "格式化失败")
+
 // Status and errors
 MESSAGE(Invalid,
     "Check the entered values", "Eingaben prüfen", "Vérifiez les valeurs", "Controlla i valori", "Controleer de invoer",

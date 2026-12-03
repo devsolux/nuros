@@ -45,7 +45,7 @@ def main() -> None:
     parser.add_argument("--converter", default="lv_font_conv")
     args = parser.parse_args()
     converter = shlex.split(args.converter)
-    multilingual = ["--font", str(ROBOTO), "-r", "0x20-0x7e,0xa0-0x17f,0x2010-0x201f,0x2022,0x2212",
+    multilingual = ["--font", str(ROBOTO), "-r", "0x20-0x7e,0xa0-0x17f,0x2010-0x201f,0x2022,0x2026,0x2212",
                     "--font", str(args.arabic), "-r", "0x600-0x6ff,0xfb50-0xfdff,0xfe70-0xfefc",
                     "--font", str(args.chinese), "--symbols", han_symbols()]
     run(converter, 20, "nuros_font_20", multilingual)
