@@ -236,9 +236,7 @@ void home_refresh()
         w.online = state.online;
         lv_obj_set_style_text_color(w.wifi, state.online ? palette.accent : palette.muted, 0);
     }
-    const bool card_ready = state.media.state == MediaState::Ready || state.media.state == MediaState::Playing ||
-                            state.media.state == MediaState::Downloading;
-    set_hidden(w.sd, !card_ready);
+    set_hidden(w.sd, !state.storage.ready);  // Playback may also come from a stream.
     set_hidden(w.warning, !state.storage_error);
     if (w.clock_ok != int(state.clock_ok)) {
         w.clock_ok = state.clock_ok;
