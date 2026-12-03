@@ -27,10 +27,10 @@ Direct dependencies are pinned exactly in the component manifest. The resolver l
 | `src/prayer` | Calculator, method table, prayer settings and date arithmetic (plain C++). |
 | `src/app/clock.*`, `src/app/schedule.*`, `src/app/locale.h` | Timezone catalog, manual time, UTC agenda, windows, alert eligibility (plain C++). |
 | `src/app/controller.*` | Controller task: clock validity, schedule refresh, alerts, command handling. |
-| `src/storage` | NVS preferences and alert ledger. |
+| `src/storage` | NVS preferences and alert ledger; microSD storage manager and its decision rules (plain C++). |
 | `src/network` | Wi-Fi station and SNTP. |
-| `src/audio` | SD inspection, playback and provisioning. |
-| `src/board` | Pin ownership, display, touch and backlight. |
+| `src/audio` | Playback and provisioning. |
+| `src/board` | Pin ownership, shared SPI bus, display, touch and backlight. |
 | `src/ui` | LVGL theme, shell, prayer widget, settings pages, translations, formatting and generated fonts. |
 | `test/host` | Host unit tests for the plain C++ modules. |
 | `tools` | Font generation, font coverage check and the host UI preview. |

@@ -18,3 +18,4 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - Task watchdog supervision, core dumps to flash and periodic heap and stack diagnostics.
 - Manufacturer-verified 16 MHz panel timing and GT911 touch detection at either I²C address.
 - Host unit tests for calculation, civil time, scheduling and localization, and a host UI preview renderer.
+- microSD hot-swap storage manager on all profiles: optional debounced card-detect interrupt, removal probes on boards without a switch, gated I/O that fails fast on removal, file leases with deferred unmount, a shared SPI bus mutex with an explicit panel handoff, and `NUROS_STORAGE_EVENT` notifications.

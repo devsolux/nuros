@@ -1,0 +1,127 @@
+# microSD storage manager
+
+The microSD card is an optional, hot-swappable secondary volume for media, logs and backups. Preferences, the alert ledger, the clock and the prayer schedule live in NVS and internal logic; inserting, removing or corrupting a card never affects them. One storage manager owns the card's lifecycle. Other tasks access files only through leases. [Source](../src/storage/sd_card.h) · [Decision rules](../src/storage/sd_policy.h) · [Architecture](ARCHITECTURE.md)
+
+## States
+
+| State | Meaning | Leaves on |
+| --- | --- | --- |
+| `NoCard` | Nothing mounted | Insertion edge, rescan, boot with a card present |
+| `Debouncing` | Waiting for the card-detect contacts to settle. A mounted volume keeps serving. | Sample after the debounce interval |
+| `Mounting` | SPI-mode initialization and FAT mount in progress | Mount result |
+| `Ready` | Volume mounted at `/sd` and accepting leases | Removal, swap, failed status probe |
+| `Error` | Card present but unusable (see fault) | Removal, explicit rescan |
+
+Faults: `NoFilesystem` (unformatted, exFAT or NTFS), `Corrupt`, `CardInit`, `Io` (stopped responding while mounted), `Bus` (shared bus unavailable) and `NoMemory`. The firmware never formats a card. A failed mount is not retried automatically. Only an explicit rescan or a physical removal followed by reinsertion starts another attempt, so a defective card cannot cause a CPU-bound retry loop.
+
+Transitions between stable states are posted on the default ESP-IDF event loop as `NUROS_STORAGE_EVENT` with `SD_STATE_READY`, `SD_STATE_REMOVED` or `SD_STATE_ERROR` and a `StorageInfo` payload. The UI does not subscribe to these events, because only the main task may call LVGL. It reads the card state from the controller snapshot every 250 ms.
+
+## Card detection
+
+| Board | Insertion | Removal |
+| --- | --- | --- |
+| With a card-detect switch (`NUROS_SD_CD_GPIO` ≥ 0) | Any-edge interrupt | Any-edge interrupt |
+| Reference Guition 4848S040 (no switch) | Boot, **Settings → Sound and storage → Rescan card**, or an alert on the AUDIO profile | CMD13 status probe every `NUROS_SD_PROBE_INTERVAL_MS` (2 s) while mounted, and immediately after a failed file operation |
+
+The reference socket has no card-detect line and every module GPIO already has an owner. A board revision that wires the switch must list the line as spare in the pin map. Then select it under **menuconfig → NurOS microSD**, together with its polarity. The polarity also selects the internal pull-up or pull-down resistor. An optional supply switch (`NUROS_SD_POWER_GPIO`) lets the manager power-cycle the card after a removal or failure. Without it, the interface reset removes the SDSPI device, parks CS high, and the next mount restarts from CMD0. [Pin map](../src/board/pins.h) · [Hardware](HARDWARE.md)
+
+With card detect, the interrupt handler only disables its own interrupt and sends a task notification. The task waits `NUROS_SD_DEBOUNCE_MS` (75 ms, range 50–100), re-enables the interrupt and samples the pin. The interrupt is re-armed before the sample, so an edge after that point queues another pass and the manager always settles on the final level. The handler is placed in IRAM (`CONFIG_GPIO_CTRL_FUNC_IN_IRAM`). The boot evaluation arms the interrupt and samples the pin before the first wait, so a card present at power-on is mounted.
+
+| Rapid sequence | Result |
+| --- | --- |
+| Insert and pull within the debounce interval | Final sample is absent; nothing is mounted. |
+| Pull and reinsert while mounted | Final sample is present. CMD13 fails because the new card is not initialized for SPI mode, so the manager reports removal and mounts the new card once. |
+| Contact bounce on a seated card | CMD13 succeeds; the volume stays mounted. |
+| Reinsert into a socket in `Error` within the debounce interval | Stays `Error`; use Rescan. |
+
+## Bus arbitration
+
+SCK 48 and MOSI 47 first carry the ST7701S panel commands. The panel driver deletes its command interface during the display start; only then does the board hand the lines to the SPI2 host. All users take one board-level mutex: the panel during its command batch, the manager during card initialization, interface reset and probes, and each sector transfer. A device-specific mutex does not protect the shared lines. Every wait is bounded: 1 s per sector transfer, 2 s for initialization and 100 ms for a probe. A probe that cannot obtain the bus is inconclusive and leaves the volume mounted. If the display fails, the handoff never happens and SD access stays disabled. [Bus API](../src/board/spi_bus.h)
+
+A future peripheral on these lines (external flash, sensor) attaches to `NUROS_SPI_HOST` after `board_spi_bus_attach()` succeeds and wraps each transaction sequence in `board_spi_bus_take()` / `board_spi_bus_give()`.
+
+## Removal while files are open
+
+FatFs reaches the card through a gated disk driver instead of the SDK's default SD driver.
+
+1. On removal, swap or a failed probe, the manager closes the gate and stops accepting leases. An in-flight sector transfer completes or fails; every later FatFs call returns `FR_NOT_READY` (errno `EIO`) without touching the bus.
+2. It waits up to 2 s for lease holders to close their files and release their leases.
+3. It unmounts FatFs and unregisters `/sd` from the VFS, removes the SDSPI device, parks CS and switches the supply off if possible.
+
+If a holder does not release in time, the interface is still reset, but VFS unregistration is deferred until the last lease is released. Unregistering earlier could free FatFs objects that a task is still using. No card is mounted until the deferred unmount completes.
+
+## Task placement
+
+The manager runs at priority 2 with a 5 KiB stack and is pinned to core 1. The media worker runs at 3 and the controller at 4, so audio and the clock preempt mounting. The UI task stays on core 0. Card initialization and the first free-space scan run on this task before `Ready` is published. The task performs bounded work and is not subscribed to the task watchdog.
+
+The controller starts the manager after it has published the first snapshot, so first-run setup appears immediately and never waits for a card. The manager does not create, write or delete files; it only mounts, probes and unmounts. Defaults and preferences are never written to the card.
+
+## Integration
+
+### Boot
+
+```cpp
+// app_main (src/main.cpp): before the display start
+board_spi_bus_init();
+board_display_start();            // hands SCK/MOSI to the SPI host on success
+controller_start(display_ok);     // controller task:
+//   publish first snapshot, then
+//   storage_start(display_ok);   // returns immediately
+//   media_start();
+```
+
+### Reading and writing from a task
+
+```cpp
+#include "storage/sd_card.h"
+
+esp_err_t append_log(const char *line, size_t length)
+{
+    nuros::SdFile file;
+    esp_err_t err = file.open("nuros/events.log", "a");   // relative to /sd
+    if (err != ESP_OK) return err;                         // no card: skip, never block
+    // Durability::Sync (default): fflush + fsync before returning.
+    err = file.write(line, length);
+    const esp_err_t closed = file.close();
+    return err != ESP_OK ? err : closed;
+}
+```
+
+For POSIX calls such as `stat`, `mkdir`, `rename` or `open`, hold a lease for the whole operation and build paths with `storage_path()`:
+
+```cpp
+nuros::StorageLease lease = nuros::StorageLease::acquire();
+if (!lease) return;                        // not mounted
+char path[nuros::kStoragePathMax];
+if (!nuros::storage_path(path, sizeof(path), "backup/settings.bin")) return;
+uint64_t total, free;
+if (lease.capacity(total, free) != ESP_OK || free < needed + nuros::kStorageReserveBytes) return;
+// ... open, write in chunks; check lease.valid() between chunks; fsync; close ...
+```
+
+Rules:
+
+- Declare the lease before any `FILE *` or `Reader` that uses the volume, so files close before the lease is released.
+- Check every return value. `ESP_ERR_INVALID_STATE` from `SdFile` means the card was removed; close the file and wait for `SD_STATE_READY`.
+- After a critical write, call `fsync()` (`SdFile::write` with `Durability::Sync`, or `sync()`) before reporting success.
+- Keep `kStorageReserveBytes` (1 MiB) free; never delete user files or format.
+- Do not take a lease, wait, or perform file I/O in the UI task, an event handler, a timer callback or an ISR. `storage_rescan_wait()` blocks and is for worker tasks only.
+
+### Subscribing to events
+
+```cpp
+void on_storage(void *, esp_event_base_t, int32_t id, void *data)
+{
+    const auto *info = static_cast<const nuros::StorageInfo *>(data);
+    // Runs on the event task: copy and post to the owning task, do not block.
+    logger_post_storage_state(id == nuros::SD_STATE_READY, info->generation);
+}
+
+esp_event_handler_register(NUROS_STORAGE_EVENT, ESP_EVENT_ANY_ID, on_storage, nullptr);
+```
+
+`storage_info()`, `storage_ready()` and `storage_capacity()` are non-blocking and safe from any task. The cached free space is refreshed after a mount, after `StorageLease::capacity()` and on `storage_refresh_capacity()`.
+
+## Verification status
+
+Host tests cover the decision rules (`sd_policy`). All three firmware environments build without warnings from project sources. The card-detect and supply-switch path was compile-checked once with a temporary configuration that listed GPIO 43 and 44 as spare. A pin owned by another function triggers the expected `#error`. Mounting, removal during playback and download, debouncing, deferred unmount and supply switching have not been verified on hardware. The reference board can exercise only the path without card detect.
