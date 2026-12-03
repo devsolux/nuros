@@ -12,13 +12,13 @@ NurOS is a single ESP-IDF application running on the SDK's FreeRTOS kernel. The 
 | Preferences | `src/storage` | Validated values | NVS schema, validation, factory reset and alert ledger. Called only by the controller. |
 | Station | `src/network` | Session credentials, ESP-IDF events | Station mode, bounded reconnects, SNTP. Callbacks publish atomic flags only. |
 | Storage manager | `src/storage/sd_card.*`, `src/storage/sd_policy.*` | Card-detect interrupt, rescan and probe requests | Sole owner of the microSD volume lifecycle on all profiles: debounce, mount, unmount, interface reset, leases, capacity and `NUROS_STORAGE_EVENT`. Never writes files; formats an unreadable card only on a confirmed user request. [Storage](STORAGE.md) |
-| Media task (AUDIO) | `src/audio` | One-slot job queue, embedded recording catalog | SD files under storage leases, HTTPS client, MP3 decoder and I²S output; playback, verified card copies of the selected recording, streaming and cancellation. [Audio](AUDIO.md) |
+| Media task (AUDIO) | `src/audio` | One-slot job queue, embedded recording catalog | SD files under storage leases, HTTPS client, MP3 decoder and I²S output; prayer playback, one-time previews, verified card copies of the selected recording with timed retries, streaming and cancellation. [Audio](AUDIO.md) |
 
 ## Data flow and concurrency
 
-- The UI sends a value copy of its draft through a one-element queue without waiting. It disables the page until the snapshot's `completed` counter changes. No LVGL pointer crosses tasks.
+- The UI sends a value copy of its draft through a one-element queue without waiting. It disables the page until the snapshot's `completed` counter changes. Preview and stop-preview requests are fire-and-forget: they leave the page enabled, and a request the full queue refused is sent again on the next refresh. No LVGL pointer crosses tasks.
 - The controller wakes at least every 250 ms, polls the station, updates the schedule and overwrites a one-element snapshot queue. The UI peeks at that snapshot from a 250 ms LVGL timer.
-- Media requests are posted to a one-element overwrite queue with a generation token. A newer request cancels older work at the next bounded I/O step. A card sync never displaces queued work. When playback or a stop pre-empts a sync, the media task queues it again once it is idle.
+- Media requests are posted to a one-element overwrite queue with a generation token. A newer request cancels older work at the next bounded I/O step. A card sync never displaces queued work. When playback, a preview or a stop pre-empts a sync, the media task queues it again once it is idle. A preview is refused while a prayer alert is queued or playing, and a prayer alert replaces a preview. A failed download is retried from the media task's own queue timeout (1, 5, 15, then 60 minutes); a transfer that delivers nothing for 20 s or loses the station ends early.
 - ESP-IDF event and SNTP callbacks only set atomic flags. No callback blocks on storage, network or audio.
 - The controller and UI tasks are subscribed to the task watchdog (10 s, panic and restart on expiry). The media and storage tasks perform bounded I/O and are not subscribed.
 - Without a working display, the controller still runs; SD access stays disabled because the panel command bus shares the SD lines and never hands them over.

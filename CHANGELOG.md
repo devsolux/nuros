@@ -17,6 +17,9 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - AUDIO profile: MP3 and PCM WAV playback, a user-selected Adhan, verified resumable SD copies, consent-based HTTPS streaming and a synthesized chime.
 - Adhan picker with 231 recordings in nine regions. Each row shows the title (Arabic title in the Arabic interface) and the size in MiB. The selected recording is downloaded to the SD card and verified so it plays offline (offline first). Without a verified copy, it is streamed from its GitHub release (realtime). Downloads resume with HTTP range requests, and redirects stay on GitHub hosts. A user's `adhan.mp3` or `adhan.wav` on the card still plays first.
 - Embedded recording catalog generated from `docs/adhan/links.json`, with host tests and a CI freshness check.
+- One-time preview in the Adhan picker: tapping a recording chooses it and plays it once, from the verified card copy or a stream. A bar below the list shows the state and a Stop button. Leaving the picker stops the preview, and a preview never interrupts a prayer alert.
+- Automatic download retries after 1, 5 and 15 minutes, then hourly. A transfer that receives nothing for 20 s or loses Wi-Fi ends early instead of waiting for its overall limit.
+- Adhan status messages for a full SD card and for Wi-Fi being off.
 - Task watchdog supervision, core dumps to flash and periodic heap and stack diagnostics.
 - Manufacturer-verified 16 MHz panel timing and GT911 touch detection at either I²C address.
 - Host unit tests for calculation, civil time, scheduling and localization, and a host UI preview renderer.
@@ -26,6 +29,9 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 ### Changed
 
 - Sound is on by default (mute off, volume 50%), so the Adhan plays at prayer times without changing settings first. Settings saved earlier keep their mute choice.
+- **Allow downloads** and **Allow online streaming** are on by default. Wi-Fi stays off until the user turns it on, which is the consent for online media. With a card inserted the selection is downloaded; without one, or until the copy is verified, it is streamed. Settings saved earlier keep their choices.
+- A source that fails after it became audible ends playback. A partly played Adhan is no longer followed by another source or the chime.
+- The home screen shows the SD card icon whenever a card is mounted, on every profile.
 - Preferences schema 2 stores the selected recording. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
 - The media task stack grows from 10 KiB to 20 KiB, and the I²S DMA ring from 4 KiB to 11.25 KiB, for MP3 decoding and streaming.
 

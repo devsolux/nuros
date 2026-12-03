@@ -1,14 +1,44 @@
 # Audio and storage
 
-Visual notifications work on all profiles. Select the AUDIO profile only for a verified board and compatible speaker: sound is on by default, so an AUDIO build plays at the first prayer time once the clock is valid. Defaults are mute off, volume 50%, all five alerts enabled, downloads off and streaming off. Without a recording on the card or streaming consent, the chime plays. Settings for muted playback and per-prayer alerts are independent. [Hardware](HARDWARE.md)
+Visual notifications work on all profiles. Select the AUDIO profile only for a verified board and compatible speaker: sound is on by default, so an AUDIO build plays at the first prayer time once the clock is valid. Settings for muted playback and per-prayer alerts are independent. [Hardware](HARDWARE.md)
+
+## Defaults and consent
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Mute | Off | Prayer times are heard without changing settings. |
+| Volume | 50% | |
+| Prayer alerts | All five on | Fajr, Dhuhr, Asr, Maghrib and Isha. |
+| Adhan | Chime only | Choose a recording in the picker. |
+| Allow downloads | On | Copies the selected recording to an inserted SD card. |
+| Allow online streaming | On | Streams it when no verified copy is on a card. |
+| Wi-Fi | Off | Nothing is downloaded or streamed until you turn Wi-Fi on. |
+
+Turning on Wi-Fi is the consent for online media. Both media switches default to on so that a chosen Adhan works once a connection exists, and either switch turns its part off. Wi-Fi credentials stay in RAM, so after a power loss the device has no connection until you enter them again. A verified copy on the card keeps working then, which makes the card the reliable source. [Security](SECURITY.md)
 
 ## Choosing an Adhan
 
-On the AUDIO profile, **Settings → Notifications and sound → Adhan** shows the selected recording with its region and download size. Tap it to open the picker. Choose a region; each entry shows how many recordings it holds. Then choose a recording. Each row shows the title and the size in MiB, rounded to one decimal. The Arabic interface shows the Arabic title when the release lists one. **Chime only** uses the built-in chime. The choice belongs to the page's draft, and **Save** applies it.
+On the AUDIO profile, **Settings → Notifications and sound → Adhan** shows the selected recording with its region and download size. Tap it to open the picker. Choose a region; each entry shows how many recordings it holds. Each row shows the title and the size in MiB, rounded to one decimal. The Arabic interface shows the Arabic title when the release lists one. **Chime only** uses the built-in chime.
+
+Tapping a row chooses it and plays it once, so you hear what you choose. The picker stays open, so several recordings can be compared. A bar below the list shows the state (a hint, *Playing*, offline or failed) and **Stop playback** while a preview plays. Tapping another row stops the current preview and starts the new one. Leaving the picker stops it as well. **Back** returns with the choice in the page's draft, and **Save** applies it.
+
+A preview plays the verified copy on the card when the tapped recording is the saved one; otherwise it streams. It uses the volume shown on the page. Because you asked for it, mute and the streaming switch do not apply, but Wi-Fi must be connected for a stream. Without a connection the bar says so at once. A preview never interrupts a prayer alert: during an alert, taps only change the choice, and a prayer time that begins during a preview replaces it. A preview never falls back to the chime.
 
 The picker lists 231 MP3 recordings in nine regions. Each region is a release of this repository, tagged `adhan-<region>`, and each recording is one release asset. The catalog is embedded at build time with the exact size and SHA-256 digest of every file. The device never queries the GitHub API and never downloads a listing. [Collection](adhan/README.md) · [Catalog](../src/audio/adhan_catalog.h)
 
-Below the selection, a status line says where the recording will play from: saved on the card, waiting for a download, streamed online, or neither (insert a card and allow downloads, or allow streaming). A progress bar follows a download. **Download recording** retries a failed download.
+Below the selection, a status line says where the saved recording will play from:
+
+| Status | Condition |
+| --- | --- |
+| Downloading, with a progress bar | A download is running. |
+| Saved on the SD card. Plays offline. | A copy was verified on the mounted card. |
+| Not enough free space on the SD card | The latest download did not fit (file plus 1 MiB reserve). |
+| Turn on Wi-Fi to download or stream it | Wi-Fi is off and no verified copy exists; until then the chime plays. |
+| Not on the SD card yet. Downloads when online. | A card is mounted and downloads are allowed. |
+| Streams online at prayer time. | No card or downloads off, and streaming is allowed. |
+| Insert an SD card and allow downloads, or allow online streaming. | Neither path is allowed. |
+
+**Download recording**, shown while downloads and Wi-Fi are on, starts an attempt at once.
 
 ## Source selection
 
@@ -19,7 +49,7 @@ At a fresh enabled boundary, the media task tries these sources in order and pla
 3. The same recording streamed from its GitHub release, if online streaming is allowed and Wi-Fi is connected.
 4. The synthesized chime.
 
-There is no bundled Adhan asset. The visual alert is independent of playback success. Readable local files remain eligible on a full or write-protected card. Network and file I/O run on the media task under a storage lease; removing the card during playback or download stops that source without blocking. A later alert supersedes a pending one. Stop, rescan, a settings change or a discontinuous clock adjustment can cancel playback. Playback must start within 15 seconds of the boundary.
+Once a source is audible, a failure ends playback: a card removed or a connection lost halfway through does not start a second Adhan or the chime. A source that fails before anything was heard passes on to the next. There is no bundled Adhan asset. The visual alert is independent of playback success. Readable local files remain eligible on a full or write-protected card. Network and file I/O run on the media task under a storage lease; removing the card during playback or download stops that source without blocking. A later alert supersedes a pending one. Stop, rescan, a settings change or a discontinuous clock adjustment can cancel playback. Playback must start within 15 seconds of the boundary.
 
 ## Offline first: copy on the card
 
@@ -33,12 +63,71 @@ When no copy exists, **Allow downloads** is on, Wi-Fi is connected and the clock
 - After flush, sync and a size and SHA-256 check, a same-directory rename creates the final file.
 - A complete staging file with the wrong digest is renamed `/nuros/<sha256>.bad` and kept for inspection. The next attempt starts over. While an older `.bad` file exists, the staging file stays where it is and that recording is not downloaded again until one of the two files is removed.
 - A final file with the wrong digest is left untouched and never played.
+- A failed attempt is retried automatically after 1, 5 and 15 minutes, then hourly, while the card stays mounted and downloads remain permitted. A new card, selection, permission, connection or **Download recording** starts again at the first step. A retry interrupted by a prayer time resumes afterwards.
+- Copies of earlier selections and interrupted staging files stay on the card. Choosing that recording again uses or resumes them. NurOS does not delete them.
 
 FAT power-loss behavior and cards with hardware write protection still need qualification on hardware.
 
 ## Realtime: streaming from GitHub
 
-Without a verified copy, the recording is streamed at prayer time from its release when **Allow online streaming** is on and Wi-Fi is connected. This covers a device with no card, with downloads off or with a download in progress. TLS authenticates the stream, and the response must have the exact catalog length. Its digest cannot be checked before playback begins. Streamed audio is not stored on the card or in internal flash. If the stream fails, the chime plays.
+Without a verified copy, the recording is streamed at prayer time from its release when **Allow online streaming** is on and Wi-Fi is connected. This covers a device with no card, with downloads off or with a download in progress. TLS authenticates the stream, and the response must have the exact catalog length. Its digest cannot be checked before playback begins. Streamed audio is not stored on the card or in internal flash. If the stream fails before anything is heard, the chime plays; if it fails later, playback ends.
+
+## Scenarios
+
+The tables assume the AUDIO profile and a selected recording. A user `adhan.mp3` or `adhan.wav` on the card always plays first.
+
+### At a prayer time
+
+Requires a valid clock, that prayer's alert on, sound on and volume above zero. *Verified copy* means a copy checked on the current mount.
+
+| Card | Verified copy | Wi-Fi connected | Streaming | Plays |
+| --- | --- | --- | --- | --- |
+| Inserted | Yes | Any | Any | Card copy, offline |
+| Inserted | No (download pending, running or failed) | Yes | On | Stream; a running download pauses and resumes afterwards |
+| Inserted | No | No | Any | Chime |
+| Inserted | No | Yes | Off | Chime |
+| None or removed | — | Yes | On | Stream |
+| None or removed | — | No | Any | Chime |
+| Any | — | Any | Any, but **Chime only** selected | Chime |
+
+Further cases:
+
+- Muted, volume 0 or that prayer's alert off: no sound. The visual alert follows the alert switch.
+- Clock not valid: no alert and no download.
+- No source can start within 15 s of the boundary: no sound. The visual alert still appears.
+- Audible playback fails halfway: playback ends. Nothing replaces it.
+- A missed prayer time is never replayed, even after a restart or reconnect.
+
+### Downloads
+
+| Situation | Result |
+| --- | --- |
+| Card inserted, downloads on, Wi-Fi connected, clock valid | Downloads; progress on the settings page |
+| No card | Nothing to download; streams at prayer time if allowed |
+| Card removed during a download | Stops at once; the staging file stays on that card and resumes when it returns |
+| Different card inserted | Checked and downloaded for that card |
+| Wi-Fi lost during a download | Ends within 20 s; resumes from the staged bytes when Wi-Fi returns |
+| Server error or stalled transfer | Retried after 1, 5, 15 minutes, then hourly |
+| Not enough free space | Status says so; retried on the same schedule and on a new card |
+| Digest mismatch | Kept as `.bad`; the next attempt starts over |
+| New selection saved during a download | The old transfer stops and its staging file stays; the new one starts |
+| Prayer time during a download | The download pauses, the Adhan plays, the download resumes |
+| Power loss | Wi-Fi needs its credentials again; a verified copy still plays offline; staging resumes later |
+
+### Previews in the picker
+
+| Situation | Result |
+| --- | --- |
+| Tapped row is the saved choice and verified on the card | Plays the card copy |
+| Wi-Fi connected | Streams the tapped recording once |
+| No Wi-Fi and no verified copy | The bar asks to connect to Wi-Fi; nothing plays |
+| **Chime only** tapped | The chime plays once |
+| Another row tapped | The previous preview stops; the new one plays |
+| **Stop playback**, **Back**, or leaving the picker (including the idle return to the home screen) | The preview stops |
+| A prayer time begins | The Adhan for that prayer replaces the preview |
+| A prayer alert is playing | Taps change the choice but do not interrupt the alert |
+| A download is running | It pauses for the preview and resumes afterwards |
+| Stream fails | The bar shows that the recording could not be played |
 
 ## Network rules
 
@@ -48,9 +137,9 @@ Downloads and streams use the same request rules:
 - At most three redirects are followed, each manually. A redirect must carry exactly one `Location` header naming `https://github.com/`, `https://release-assets.githubusercontent.com/` or `https://objects.githubusercontent.com/`. The host cannot be followed by a port or user information. Control characters, spaces and URLs of 2,048 bytes or more are refused.
 - Every hop verifies the certificate chain and hostname against the ESP-IDF certificate bundle.
 - The response must be 200 with the exact file length, or 206 for a resumed download. A 206 must start at the requested byte and carry the remaining length.
-- Each read times out after 2.5 s, and a quiet connection is retried until the overall limit. The limit is 60 s plus the file size at 8 KiB/s for a download or 4,000 B/s for a stream.
+- Each read times out after 2.5 s. A quiet connection is waited for until it has delivered nothing for 20 s, Wi-Fi drops, or the overall limit is reached. The limit is 60 s plus the file size at 8 KiB/s for a download or 4,000 B/s for a stream.
 
-A transfer is attempted once per trigger: a new card, a new selection, a change of download permission, a reconnect or **Download recording**. Prayer playback and settings changes pre-empt a download. It resumes after the media task is free. A reconnect cannot replay missed alerts.
+A transfer starts on each trigger: a new card, a new selection, a change of download permission, a reconnect or **Download recording**. A failed one is retried on the schedule above. Prayer playback, previews and settings changes pre-empt a download, which resumes once the media task is free. A reconnect cannot replay missed alerts.
 
 ## Your own recording
 

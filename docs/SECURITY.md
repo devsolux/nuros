@@ -2,7 +2,7 @@
 
 ## Network
 
-Wi-Fi and online media are optional and require explicit consent. The firmware does not start an access point, request IP geolocation, accept remote configuration or send telemetry. SNTP uses `pool.ntp.org` when the user enables Wi-Fi; SNTP time is unauthenticated, and a manual clock is always available.
+Wi-Fi is optional and off by default; turning it on is the consent for online media. Downloads and streaming of the selected recording are then allowed by default, and each has its own switch. A picker preview fetches only the recording the user taps. [Defaults and consent](AUDIO.md#defaults-and-consent) The firmware does not start an access point, request IP geolocation, accept remote configuration or send telemetry. SNTP uses `pool.ntp.org` when the user enables Wi-Fi; SNTP time is unauthenticated, and a manual clock is always available.
 
 Media downloads and streaming fetch only release assets of this repository, at URLs built from the embedded catalog. They use ESP-TLS with the ESP-IDF certificate bundle (certificate chain and hostname verification) on every hop. At most three redirects are followed, each manually, and each only to `github.com` or GitHub's release asset hosts over HTTPS; a response with repeated `Location` headers is refused. Responses need the exact catalog length, and byte, time and I/O bounds apply. Requests carry no credentials or device identifiers, but GitHub sees the public IP address and which recording is requested. [Network rules](AUDIO.md#network-rules)
 
