@@ -37,8 +37,10 @@ struct Preferences {
     uint8_t volume = 50;          // Percent
     uint8_t muted = 0;            // Sound on: the Adhan plays at prayer times (AUDIO only)
     uint8_t alerts = kAllAlerts;  // Bit per obligatory prayer
-    uint8_t streaming = 0;        // Consent for online playback
-    uint8_t downloads = 0;        // Consent for SD provisioning
+    // Online media is on by default and runs only after the user turns on
+    // Wi-Fi; either switch turns it off. docs/AUDIO.md#defaults-and-consent
+    uint8_t streaming = 1;        // Stream the selection when no verified card copy exists
+    uint8_t downloads = 1;        // Copy the selection to an inserted SD card
     uint8_t theme = 0;            // Theme: Auto (dark from Maghrib to sunrise), Dark, Light
     // Selected catalog recording: its release asset name, or empty for the
     // chime only. A name this firmware does not list also means the chime.
