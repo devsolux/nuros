@@ -53,6 +53,8 @@ lv_obj_t *wrapped_text(lv_obj_t *parent, const char *value, const lv_style_t *st
 lv_obj_t *button(lv_obj_t *parent, const char *label, lv_event_cb_t callback, void *user_data = nullptr,
                  const lv_style_t *style = &style_button);
 lv_obj_t *icon_button(lv_obj_t *parent, const char *symbol, lv_event_cb_t callback, void *user_data = nullptr);
+// Non-interactive symbol on a tinted circle, used at the top of dialogs.
+lv_obj_t *icon_badge(lv_obj_t *parent, const char *symbol, lv_color_t color);
 void set_text(lv_obj_t *label, const char *value);
 
 }  // namespace nuros::ui

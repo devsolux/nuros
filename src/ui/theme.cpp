@@ -257,6 +257,22 @@ lv_obj_t *icon_button(lv_obj_t *parent, const char *symbol, lv_event_cb_t callba
     return obj;
 }
 
+lv_obj_t *icon_badge(lv_obj_t *parent, const char *symbol, lv_color_t color)
+{
+    lv_obj_t *obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_size(obj, 64, 64);
+    lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(obj, color, 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_20, 0);
+    lv_obj_set_scrollable(obj, false);
+    lv_obj_set_clickable(obj, false);
+    lv_obj_t *icon = text(obj, symbol, &style_heading);
+    lv_obj_set_style_text_color(icon, color, 0);
+    lv_obj_center(icon);
+    return obj;
+}
+
 void set_text(lv_obj_t *label, const char *value)
 {
     if (std::strcmp(lv_label_get_text(label), value) != 0) lv_label_set_text(label, value);

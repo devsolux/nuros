@@ -172,6 +172,30 @@ void editor(ui::Page page)
     ui::open_editor(page, ui::Page::Menu);
 }
 
+// A 32 GB card that initialized but holds no readable FAT volume (exFAT).
+void unsupported_card(uint32_t token)
+{
+    fake.storage.state = SdState::Error;
+    fake.storage.fault = SdFault::NoFilesystem;
+    fake.storage.card_token = token;
+    fake.storage.card_bytes = 31914983424ull;
+    fake.media = {MediaState::Failed, 0, 0};
+}
+
+// Presses "Not now" on the SD format dialog (last child of its card).
+void dismiss_storage_dialog()
+{
+    lv_obj_t *top = lv_layer_top();
+    for (int i = int(lv_obj_get_child_count(top)) - 1; i >= 0; --i) {
+        lv_obj_t *dialog = lv_obj_get_child(top, i);
+        if (lv_obj_get_child_count(dialog) != 1) continue;
+        lv_obj_t *later = lv_obj_get_child(lv_obj_get_child(dialog, 0), -1);
+        lv_obj_send_event(later, LV_EVENT_CLICKED, nullptr);
+        run(2);
+        return;
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -242,6 +266,46 @@ int main(int argc, char **argv)
     run(2);
     editor(ui::Page::Menu);
     capture(out, "page-menu-ar");
+
+    // microSD format recovery
+    const struct {
+        const char *name;
+        uint8_t locale;
+        Theme theme;
+    } offers[] = {{"sd-format-offer", 0, Theme::Dark}, {"sd-format-offer-light", 0, Theme::Light},
+                  {"sd-format-offer-de", 1, Theme::Dark}, {"sd-format-offer-fr", 2, Theme::Dark},
+                  {"sd-format-offer-ar", 7, Theme::Dark}};
+    uint32_t token = 100;
+    for (const auto &o : offers) {
+        base_snapshot(o.locale, o.theme, false);
+        unsupported_card(++token);
+        run(2);
+        ui::go_home();
+        capture(out, o.name);
+        dismiss_storage_dialog();
+    }
+    base_snapshot(0, Theme::Dark, false);
+    unsupported_card(++token);
+    run(2);
+    dismiss_storage_dialog();
+    editor(ui::Page::Device);
+    capture(out, "page-device-sd-error");
+    ui::show(ui::Page::Format);
+    capture(out, "page-format");
+    fake.storage.state = SdState::Formatting;
+    run(2);
+    ui::show(ui::Page::Format);
+    capture(out, "page-format-progress");
+    base_snapshot(7, Theme::Light, false);
+    unsupported_card(++token);
+    run(2);
+    dismiss_storage_dialog();
+    editor(ui::Page::Device);
+    ui::show(ui::Page::Format);
+    capture(out, "page-format-ar");
+    base_snapshot(0, Theme::Dark, false);
+    run(2);
+    ui::go_home();
 
     // First-run wizard
     base_snapshot(0, Theme::Dark, false);

@@ -30,7 +30,7 @@ add_executable(nuros_ui_preview
     main.cpp
     ${SRC}/ui/screens.cpp ${SRC}/ui/home.cpp ${SRC}/ui/settings.cpp ${SRC}/ui/theme.cpp ${SRC}/ui/strings.cpp
     ${SRC}/ui/nuros_font_20.c ${SRC}/ui/nuros_font_28.c ${SRC}/ui/nuros_clock_96.c
-    ${SRC}/app/clock.cpp ${SRC}/app/schedule.cpp
+    ${SRC}/app/clock.cpp ${SRC}/app/schedule.cpp ${SRC}/storage/sd_policy.cpp
     ${SRC}/prayer/prayer_settings.cpp ${SRC}/prayer/prayer_calculator.cpp ${SRC}/prayer/prayer_time.cpp)
 target_include_directories(nuros_ui_preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SRC} ${SRC}/prayer ${SRC}/storage)
 target_link_libraries(nuros_ui_preview PRIVATE lvgl_host ZLIB::ZLIB)

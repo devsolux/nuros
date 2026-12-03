@@ -23,6 +23,7 @@ enum class Page : uint8_t {
     Wifi,
     Device,
     Reset,
+    Format,  // Confirmation and progress of a user-requested SD card format
 };
 
 // First-run setup visits these pages in order before the first save.
@@ -43,7 +44,8 @@ void show(Page next);                         // Rebuild the screen for a page
 void open_editor(Page next, Page return_to);  // Fresh draft, then show
 void go_home();
 void toast(Text message, bool error = false);
-bool send(Request request);                   // Non-blocking; false when busy
+// Non-blocking; false when busy. storage_token accompanies Request::FormatCard.
+bool send(Request request, uint32_t storage_token = 0);
 void attach_keyboard(lv_obj_t *textarea, bool numeric);
 
 // Home widget
@@ -59,5 +61,10 @@ void settings_build(Page page, lv_obj_t *body);
 Text settings_collect(Page page);
 void settings_refresh(Page page);  // Periodic status updates
 void settings_reset_state();       // Called when a fresh draft starts
+bool settings_busy();              // True while the page must not be left
+
+// microSD presentation shared by the settings pages and the format dialog
+Text storage_fault_text(const StorageInfo &info);
+void storage_size_text(char *out, size_t size, uint64_t bytes);  // "31.9 GB"; "" when unknown
 
 }  // namespace nuros::ui

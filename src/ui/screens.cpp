@@ -1,5 +1,6 @@
 // UI shell: screen lifecycle, navigation, header and wizard frame, keyboard,
-// toasts, the prayer alert overlay, theme selection and backlight dimming.
+// toasts, the prayer alert overlay, the SD format offer, theme selection and
+// backlight dimming.
 
 #include "screens.h"
 
@@ -26,7 +27,7 @@ constexpr int kKeyboardHeight = 210;
 constexpr int kSunrise = static_cast<int>(PrayerTimeSlot::Sunrise);
 constexpr int kMaghrib = static_cast<int>(PrayerTimeSlot::Maghrib);
 
-lv_obj_t *screen, *keyboard, *toast_label, *wake_shield, *overlay;
+lv_obj_t *screen, *keyboard, *toast_label, *wake_shield, *overlay, *storage_dialog;
 lv_timer_t *toast_timer;
 bool initialized, pending;
 unsigned sent_at;
@@ -37,6 +38,8 @@ bool applied_dark = true;
 PrayerDate dismissed_date{};
 int dismissed_slot = -1;
 int overlay_slot = -1;
+uint32_t storage_dialog_token;     // Card evaluation the dialog was built for
+uint32_t storage_dismissed_token;  // "Not now" applies to this evaluation only
 
 // Widget registry. A home module mounts its objects on the screen and refreshes
 // them from the latest snapshot; the shell owns navigation and screen lifetime.
@@ -112,6 +115,12 @@ void complete_command()
     }
     if (sent_request == Request::Reset) {
         toast(Text::StorageError, true);  // A successful reset restarts the device.
+    } else if (sent_request == Request::FormatCard) {
+        // Accepted requests finish on the format page; a rejection ends here.
+        if (state.result != Result::Ok) {
+            toast(Text::FormatFailed, true);
+            if (page == Page::Format) show(Page::Device);
+        }
     } else if (state.result != Result::Ok) {
         toast(Text::Failed, true);
     }
@@ -130,7 +139,8 @@ void back_clicked(lv_event_t *)
         show(kWizardSteps[wizard_step]);
     } else if (page == Page::Menu) {
         go_home();
-    } else if (page == Page::Reset) {
+    } else if (page == Page::Reset || page == Page::Format) {
+        if (settings_busy()) return;  // Formatting: stay until the result arrives
         show(Page::Device);
     } else if (page_is_editor(page) && return_page == Page::Home) {
         go_home();
@@ -291,6 +301,79 @@ void update_alert_overlay()
     lv_obj_set_width(close, lv_pct(100));
 }
 
+// Offers to format a card that initialized but holds no readable FAT volume
+// (exFAT, NTFS, unformatted or damaged). Not during first-run setup, which
+// must never wait for storage. The prayer alert stays on top.
+void close_storage_dialog()
+{
+    if (storage_dialog) lv_obj_delete_async(storage_dialog);
+    storage_dialog = nullptr;
+}
+
+void storage_later(lv_event_t *)
+{
+    storage_dismissed_token = storage_dialog_token;
+    close_storage_dialog();
+}
+
+void storage_format_clicked(lv_event_t *)
+{
+    storage_dismissed_token = storage_dialog_token;
+    close_storage_dialog();
+    if (pending) return;
+    fresh_draft();
+    show(Page::Format);  // Confirmation with the destructive action
+}
+
+void update_storage_dialog()
+{
+    const StorageInfo &sd = state.storage;
+    const bool offer = !wizard && page != Page::Format && sd_can_format(sd.state, sd.fault) &&
+                       sd.card_token != storage_dismissed_token;
+    if (!offer) {
+        close_storage_dialog();
+        return;
+    }
+    if (storage_dialog && storage_dialog_token == sd.card_token) return;
+    close_storage_dialog();
+    storage_dialog_token = sd.card_token;
+    const unsigned locale = state.prefs.locale;
+
+    storage_dialog = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(storage_dialog);
+    lv_obj_add_style(storage_dialog, &style_backdrop, LV_PART_MAIN);
+    lv_obj_set_size(storage_dialog, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_text_font(storage_dialog, &font_body, 0);
+    lv_obj_set_style_text_color(storage_dialog, palette.text, 0);
+    lv_obj_set_style_base_dir(storage_dialog, locale_rtl(locale) ? LV_BASE_DIR_RTL : LV_BASE_DIR_LTR, 0);
+
+    lv_obj_t *box = card(storage_dialog);
+    lv_obj_set_width(box, 400);
+    lv_obj_set_style_max_height(box, kScreenSize - 2 * kPad, 0);
+    lv_obj_set_scrollable(box, true);  // Only if a locale's text does not fit
+    lv_obj_set_scroll_dir(box, LV_DIR_VER);
+    lv_obj_center(box);
+    lv_obj_set_style_pad_all(box, 20, 0);
+    lv_obj_set_style_pad_row(box, 10, 0);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    icon_badge(box, LV_SYMBOL_SD_CARD, palette.danger);
+    lv_obj_t *title = wrapped_text(box, tr(locale, storage_fault_text(sd)), &style_heading);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+    // The confirmation page names the card size before anything is erased.
+    lv_obj_t *hint = wrapped_text(box, tr(locale, Text::SdFormatOffer), &style_muted);
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    // Stacked full-width actions fit every locale's longest label.
+    lv_obj_t *format = button(box, tr(locale, Text::FormatCard), storage_format_clicked);
+    lv_obj_set_width(format, lv_pct(100));
+    lv_obj_set_style_margin_top(format, 4, 0);
+    lv_obj_t *later = button(box, tr(locale, Text::NotNow), storage_later, nullptr, &style_button_secondary);
+    lv_obj_set_width(later, lv_pct(100));
+
+    if (overlay) lv_obj_move_foreground(overlay);
+    if (wake_shield) lv_obj_move_foreground(wake_shield);
+}
+
 // While the backlight is dimmed, a transparent layer absorbs the waking tap so
 // that it cannot activate the control underneath.
 void update_backlight()
@@ -335,9 +418,12 @@ void refresh(lv_timer_t *)
         else kWidgets[kActiveWidget].refresh();
     } else {
         settings_refresh(page);
-        if (!wizard && !pending && lv_display_get_inactive_time(nullptr) > kReturnHomeMs) go_home();
+        if (!wizard && !pending && !settings_busy() && lv_display_get_inactive_time(nullptr) > kReturnHomeMs) {
+            go_home();
+        }
     }
     update_alert_overlay();
+    update_storage_dialog();
     update_backlight();
 }
 
@@ -418,11 +504,12 @@ void toast(Text message, bool error)
     lv_timer_set_repeat_count(toast_timer, 1);
 }
 
-bool send(Request request)
+bool send(Request request, uint32_t storage_token)
 {
     if (pending) return false;
     Command action{};
     action.request = request;
+    action.storage_token = storage_token;
     if (!controller_send(request == Request::Save ? draft : action)) {
         toast(Text::Failed, true);
         return false;

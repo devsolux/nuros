@@ -47,6 +47,13 @@ struct Widgets {
     lv_obj_t *media, *network, *time_status;
 } w;
 
+// Format page state survives rebuilds of the page.
+uint32_t format_token;     // Card evaluation the user is asked about
+uint32_t format_baseline;  // StorageInfo::formats before the request
+bool format_requested;     // Sent and not yet completed
+bool format_view_busy;     // The page shows the progress view
+bool device_formattable;   // The Device page shows the format action
+
 bool time_dirty;
 
 // Persistent maps for button matrices (LVGL keeps the pointer).
@@ -303,6 +310,23 @@ void media_text(char *out, size_t size)
     } else {
         snprintf(out, size, "%s", t(names[unsigned(m.state)]));
     }
+}
+
+// Card status: format problems and progress first, then the media summary.
+void storage_text(char *out, size_t size)
+{
+    const StorageInfo &sd = state.storage;
+    if (sd.state == SdState::Formatting) {
+        snprintf(out, size, "%s", t(Text::Formatting));
+        return;
+    }
+    if (sd_can_format(sd.state, sd.fault)) {
+        char bytes[24];
+        storage_size_text(bytes, sizeof(bytes), sd.card_bytes);
+        snprintf(out, size, bytes[0] ? "%s\n%s" : "%s", t(storage_fault_text(sd)), bytes);
+        return;
+    }
+    media_text(out, size);
 }
 
 // ---------------------------------------------------------------------------
@@ -802,13 +826,14 @@ Text collect_wifi()
 // Device and factory reset
 // ---------------------------------------------------------------------------
 void open_reset(lv_event_t *) { show(Page::Reset); }
+void open_format(lv_event_t *) { show(Page::Format); }
 
-void info_line(lv_obj_t *parent, Text label, const char *value)
+lv_obj_t *info_line(lv_obj_t *parent, Text label, const char *value)
 {
     lv_obj_t *line = row(parent, 8);
     lv_obj_set_flex_align(line, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     text(line, t(label), &style_muted);
-    text(line, value);
+    return text(line, value);
 }
 
 void build_device(lv_obj_t *body)
@@ -820,9 +845,18 @@ void build_device(lv_obj_t *body)
     lv_obj_t *storage = card(body);
     text(storage, t(Text::SdCard), &style_muted);
     w.media = wrapped_text(storage, "");
-    lv_obj_t *rescan = button(storage, t(Text::Rescan), media_action,
+    format_requested = false;
+    device_formattable = sd_can_format(state.storage.state, state.storage.fault);
+    if (device_formattable) lv_obj_set_style_text_color(w.media, palette.danger, 0);
+    lv_obj_t *actions = row(storage, kGap);
+    lv_obj_set_style_pad_top(actions, 4, 0);
+    lv_obj_t *rescan = button(actions, t(Text::Rescan), media_action,
                               reinterpret_cast<void *>(intptr_t(Request::Rescan)), &style_button_secondary);
-    lv_obj_set_width(rescan, lv_pct(100));
+    lv_obj_set_flex_grow(rescan, 1);
+    if (device_formattable) {
+        lv_obj_t *format = button(actions, t(Text::FormatCard), open_format, nullptr, &style_button_danger);
+        lv_obj_set_flex_grow(format, 1);
+    }
 
     lv_obj_t *reset = button(body, t(Text::Reset), open_reset, nullptr, &style_button_danger);
     lv_obj_set_width(reset, lv_pct(100));
@@ -848,6 +882,82 @@ void build_reset(lv_obj_t *body)
     lv_obj_set_flex_grow(confirm, 1);
 }
 
+// ---------------------------------------------------------------------------
+// SD card format: confirmation, then progress until the manager reports
+// ---------------------------------------------------------------------------
+void confirm_format(lv_event_t *)
+{
+    if (format_requested) return;
+    if (send(Request::FormatCard, format_token)) {
+        format_requested = true;
+        show(Page::Format);
+    }
+}
+
+void cancel_format(lv_event_t *) { show(Page::Device); }
+
+lv_obj_t *centered(lv_obj_t *label)
+{
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    return label;
+}
+
+void build_format(lv_obj_t *body)
+{
+    const StorageInfo &sd = state.storage;
+    char size[24];
+    storage_size_text(size, sizeof(size), sd.card_bytes);
+    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    format_view_busy = format_requested || sd.state == SdState::Formatting;
+    if (format_view_busy) {
+        lv_obj_t *spinner = lv_spinner_create(body);
+        lv_spinner_set_anim_params(spinner, 1000, 240);
+        lv_obj_set_size(spinner, 88, 88);
+        lv_obj_set_style_arc_width(spinner, 8, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(spinner, 8, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(spinner, palette.surface_alt, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(spinner, palette.accent, LV_PART_INDICATOR);
+        lv_obj_set_style_margin_bottom(spinner, 8, 0);
+        centered(wrapped_text(body, t(Text::Formatting), &style_heading));
+        if (size[0]) lv_obj_set_style_base_dir(text(body, size, &style_muted), LV_BASE_DIR_LTR, 0);
+        return;
+    }
+    // Bind the confirmation to the card evaluation shown here.
+    format_token = sd.card_token;
+    format_baseline = sd.formats;
+    icon_badge(body, LV_SYMBOL_SD_CARD, palette.danger);
+    centered(wrapped_text(body, t(Text::FormatConfirm), &style_heading));
+    lv_obj_t *about = card(body);
+    lv_obj_set_style_pad_row(about, 6, 0);
+    lv_obj_set_style_base_dir(info_line(about, Text::SdCard, size[0] ? size : "-"), LV_BASE_DIR_LTR, 0);
+    lv_obj_t *fault = wrapped_text(about, t(storage_fault_text(sd)));
+    lv_obj_set_style_text_color(fault, palette.danger, 0);
+    centered(wrapped_text(body, t(Text::FormatHint), &style_muted));
+    lv_obj_t *actions = row(body, kGap);
+    lv_obj_set_style_pad_top(actions, 8, 0);
+    lv_obj_t *cancel = button(actions, t(Text::Cancel), cancel_format, nullptr, &style_button_secondary);
+    lv_obj_set_flex_grow(cancel, 1);
+    lv_obj_t *confirm = button(actions, t(Text::FormatCard), confirm_format, nullptr, &style_button_danger);
+    lv_obj_set_flex_grow(confirm, 1);
+}
+
+void refresh_format()
+{
+    const StorageInfo &sd = state.storage;
+    if ((format_requested || format_view_busy) && sd.formats != format_baseline) {
+        format_requested = false;
+        toast(sd.format_ok ? Text::Formatted : Text::FormatFailed, !sd.format_ok);
+        show(Page::Device);
+        return;
+    }
+    const bool busy = format_requested || sd.state == SdState::Formatting;
+    if (busy != format_view_busy) {
+        show(Page::Format);
+    } else if (!busy && (!sd_can_format(sd.state, sd.fault) || sd.card_token != format_token)) {
+        show(Page::Device);  // Card removed, replaced or re-evaluated: ask again from there.
+    }
+}
+
 }  // namespace
 
 Text page_title(Page target)
@@ -865,13 +975,40 @@ Text page_title(Page target)
     case Page::Wifi: return Text::Wifi;
     case Page::Device: return Text::Device;
     case Page::Reset: return Text::Reset;
+    case Page::Format: return Text::FormatCard;
     }
     return Text::Settings;
 }
 
 bool page_is_editor(Page target)
 {
-    return target != Page::Home && target != Page::Menu && target != Page::Device && target != Page::Reset;
+    return target != Page::Home && target != Page::Menu && target != Page::Device && target != Page::Reset &&
+           target != Page::Format;
+}
+
+bool settings_busy()
+{
+    return page == Page::Format && (format_requested || state.storage.state == SdState::Formatting);
+}
+
+Text storage_fault_text(const StorageInfo &info)
+{
+    if (info.fault == SdFault::NoFilesystem) return Text::SdUnsupported;
+    if (info.fault == SdFault::FormatFailed) return Text::FormatFailed;
+    return Text::SdDamaged;
+}
+
+void storage_size_text(char *out, size_t size, uint64_t bytes)
+{
+    // Decimal units, as printed on cards, so the user recognizes the card.
+    if (!bytes) {
+        out[0] = 0;
+    } else if (bytes >= 1000000000ull) {
+        const unsigned long long tenths = (bytes + 50000000ull) / 100000000ull;
+        snprintf(out, size, "%llu.%llu GB", tenths / 10, tenths % 10);
+    } else {
+        snprintf(out, size, "%llu MB", (unsigned long long)((bytes + 500000ull) / 1000000ull));
+    }
 }
 
 void settings_reset_state()
@@ -895,6 +1032,7 @@ void settings_build(Page target, lv_obj_t *body)
     case Page::Wifi: build_wifi(body); break;
     case Page::Device: build_device(body); break;
     case Page::Reset: build_reset(body); break;
+    case Page::Format: build_format(body); break;
     case Page::Home: break;
     }
     settings_refresh(target);
@@ -917,8 +1055,16 @@ Text settings_collect(Page target)
 void settings_refresh(Page target)
 {
     char buffer[160];
+    if (target == Page::Format) {
+        refresh_format();
+        return;
+    }
+    if (target == Page::Device && device_formattable != sd_can_format(state.storage.state, state.storage.fault)) {
+        show(Page::Device);  // Add or remove the format action
+        return;
+    }
     if (w.media && (target == Page::Device || target == Page::Alerts)) {
-        media_text(buffer, sizeof(buffer));
+        storage_text(buffer, sizeof(buffer));
         set_text(w.media, buffer);
     }
     if (target == Page::Wifi && w.network) {
