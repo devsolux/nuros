@@ -47,6 +47,9 @@ void go_home();
 void toast(Text message, bool error = false);
 // Non-blocking; false when busy. storage_token accompanies Request::FormatCard.
 bool send(Request request, uint32_t storage_token = 0);
+// Fire-and-forget media request (Preview with the draft, StopPreview). The
+// latest one is delivered even when the command slot is busy at first.
+void media_request(Request request);
 void attach_keyboard(lv_obj_t *textarea, bool numeric);
 
 // Home widget

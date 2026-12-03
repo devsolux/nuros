@@ -18,13 +18,20 @@ std::atomic<int> selected{-1};
 // Mount generation and catalog index of the last copy verified on the card.
 std::atomic<uint32_t> stored_card{};
 std::atomic<int> stored_index{-1};
+std::atomic<bool> previewing{}, preview_failed{}, card_full{};
+std::atomic<uint8_t> previews{};
 }
 MediaInfo media_info()
 {
     const StorageInfo sd = storage_info();
-    MediaInfo info{activity.load(), sd.total, sd.free, progress.load(), false};
+    MediaInfo info{activity.load(), sd.total, sd.free, progress.load(), false, false, false, 0, false};
     const int index = selected.load();
     info.stored = sd.ready && index >= 0 && stored_index.load() == index && stored_card.load() == sd.generation;
+    info.previewing = previewing.load();
+    // The worker stores the result before counting; read in the opposite order.
+    info.previews = previews.load();
+    info.preview_failed = preview_failed.load();
+    info.card_full = sd.ready && !info.stored && card_full.load();
     if (info.state == MediaState::Idle) {
         // Debouncing and Mounting stay Idle, which the UI shows as "SD card".
         if (sd.ready) info.state = MediaState::Ready;
@@ -76,24 +83,45 @@ constexpr uint32_t kMaxFrameBytes = 16384;
 constexpr uint32_t kDmaDescriptors = 6;
 constexpr uint32_t kDmaFrames = 480;       // 65 ms of buffering at 44.1 kHz
 constexpr uint32_t kMinRate = 8000, kMaxRate = 48000;
+// A connection that delivers nothing for this long, or loses the station, is
+// abandoned well before the overall transfer limit.
+constexpr int64_t kStallUs = 20000000;
+// Waits before retrying a failed download while it stays permitted; a new
+// card, selection, permission or connection starts over at the first step.
+constexpr int64_t kRetryUs[] = {60000000, 300000000, 900000000, 3600000000};
 
 std::atomic<unsigned> generation{}, volume{};
 std::atomic<bool> streaming{}, downloads{}, muted{true};
 // A sync that playback or a stop pre-empted runs again afterwards.
-std::atomic<bool> sync_wanted{}, sync_fetch{};
-enum class Action : uint8_t { Stop, Play, Sync };
-struct Job { Action action; bool fetch; unsigned token; int64_t deadline; };
+std::atomic<bool> sync_wanted{}, sync_fetch{}, sync_restart{};
+// Tokens of the latest prayer alert and preview requests, and of the last
+// alert the worker finished. Written by the controller task (submit) and the
+// worker; a preview never replaces an alert that is queued or playing.
+std::atomic<unsigned> alert_token{}, alert_done{}, preview_token{};
+enum class Action : uint8_t { Stop, Play, Sync, Preview };
+struct Job {
+    Action action;
+    bool fetch;        // Sync: download permitted
+    unsigned token;
+    int64_t deadline;  // Play, Preview: latest start of audible output
+    int index;         // Preview: catalog index, or -1 for the chime
+    unsigned gain;     // Preview: volume in percent
+};
 QueueHandle_t queue;
 TaskHandle_t worker_task;
 bool current(const Job &job) { return job.token == generation.load(); }
 bool late(const Job &job) { return esp_timer_get_time() > job.deadline; }
 void publish(MediaState state) { activity = state; }
+// Audible output began during the current job.
+bool started() { return activity.load() == MediaState::Playing; }
 
-void submit(Action action)
+// Replaces any queued job and cancels the running one. Returns its token.
+unsigned submit(Action action, int index = -1, unsigned gain = 0)
 {
-    if (!queue) return;
-    Job job{action, false, ++generation, esp_timer_get_time() + kStartBudgetUs};
+    if (!queue) return 0;
+    Job job{action, false, ++generation, esp_timer_get_time() + kStartBudgetUs, index, gain};
     xQueueOverwrite(queue, &job);
+    return job.token;
 }
 
 const AdhanRecording *recording()
@@ -122,10 +150,16 @@ struct Reader {
     }
     bool read(void *target, size_t count, const Job &job) {
         auto *p = static_cast<char *>(target);
+        int64_t progress_at = esp_timer_get_time();
         while (count && current(job) && (!http || esp_timer_get_time() < expires)) {
             int n = file ? int(fread(p, 1, count, file)) : esp_http_client_read(http, p, int(count));
-            if (http && n == -ESP_ERR_HTTP_EAGAIN) continue;  // A quiet socket; `expires` bounds the wait.
+            if (http && n == -ESP_ERR_HTTP_EAGAIN) {
+                // A quiet socket: wait while the station is up and data came recently.
+                if (!station_online() || esp_timer_get_time() - progress_at > kStallUs) return false;
+                continue;
+            }
             if (n <= 0) return false;
+            progress_at = esp_timer_get_time();
             p += n;
             count -= n;
         }
@@ -209,6 +243,10 @@ struct Output {
     i2s_chan_handle_t tx{};
     uint32_t rate{};
     bool enabled{};
+    unsigned gain;  // Percent
+    explicit Output(unsigned percent) : gain(std::min(percent, 100u)) {}
+    Output(const Output &) = delete;
+    Output &operator=(const Output &) = delete;
     ~Output() {
         if (enabled) i2s_channel_disable(tx);
         if (tx) i2s_del_channel(tx);
@@ -243,12 +281,12 @@ struct Output {
     // `frames` frames of `channels` interleaved 16-bit samples.
     bool write(const int16_t *pcm, size_t frames, unsigned channels) {
         int16_t stereo[2 * 256];
-        const int gain = int(volume.load());
+        const int scale = int(gain);
         while (frames) {
             const size_t n = std::min<size_t>(frames, 256);
             for (size_t i = 0; i < n; ++i) {
                 const int sample = channels == 2 ? (int(pcm[2 * i]) + int(pcm[2 * i + 1])) / 2 : int(pcm[i]);
-                stereo[2 * i] = stereo[2 * i + 1] = int16_t(sample * gain / 100);
+                stereo[2 * i] = stereo[2 * i + 1] = int16_t(sample * scale / 100);
             }
             size_t written = 0;
             if (i2s_channel_write(tx, stereo, n * 4, &written, 200) != ESP_OK || written != n * 4) return false;
@@ -473,6 +511,7 @@ bool sync(const AdhanRecording &rec, const Job &job)
     // call fail fast; leaving this scope closes the files, then the lease.
     StorageLease lease = StorageLease::acquire();
     if (!lease) return false;
+    card_full = false;
     const int index = adhan_index(&rec);
     if (stored_card.load() == lease.generation() && stored_index.load() == index) return true;
     char relative[kAdhanCardPathCapacity];
@@ -500,7 +539,9 @@ bool sync(const AdhanRecording &rec, const Job &job)
     if ((!resume && errno != ENOENT) || partial.st_size < 0 || uint64_t(partial.st_size) > rec.bytes) return false;
     const uint32_t have = uint32_t(partial.st_size);
     uint64_t total, available;
-    if (lease.capacity(total, available) != ESP_OK || available < uint64_t(rec.bytes - have) + kStorageReserveBytes) {
+    if (lease.capacity(total, available) != ESP_OK) return false;
+    if (available < uint64_t(rec.bytes - have) + kStorageReserveBytes) {
+        card_full = true;  // Reported until a later attempt fits or the copy exists
         return false;
     }
     // The staging name is reserved for this digest.
@@ -552,6 +593,37 @@ bool sync(const AdhanRecording &rec, const Job &job)
 // ---------------------------------------------------------------------------
 // Worker
 // ---------------------------------------------------------------------------
+// Synthesized square-wave chime (~0.32 s at 500 Hz).
+bool chime(Output &out, const Job &job)
+{
+    if (!current(job) || late(job) || !out.start(kWavRate)) return false;
+    publish(MediaState::Playing);
+    int16_t tone[256];
+    for (int i = 0; i < 256; ++i) tone[i] = (i % 32 < 16 ? 1700 : -1700);
+    for (int i = 0; i < 20 && current(job); ++i) if (!out.write(tone, 256, 1)) return false;
+    return out.drain(job);
+}
+
+// The selected recording from the copy verified on this mount. sync() runs on
+// this task, so the stored pair cannot change while it is read.
+bool play_stored(const AdhanRecording &rec, Output &out, const Job &job)
+{
+    char relative[kAdhanCardPathCapacity];
+    return stored_index.load() == adhan_index(&rec) && adhan_card_path(relative, sizeof(relative), rec, ".mp3") &&
+           card_play(relative, rec.bytes, stored_card.load(), true, out, job);
+}
+
+bool play_stream(const AdhanRecording &rec, Output &out, const Job &job)
+{
+    if (!current(job) || late(job) || !station_online()) return false;
+    Reader remote;
+    return open_remote(remote, rec, 0, kStreamFloor, job) == 200 && play_mp3(remote, rec.bytes, false, out, job);
+}
+
+// Prayer alert. Each source either plays to the end, fails before anything
+// was heard (then the next one is tried) or fails audibly (then playback
+// ends: no second Adhan or chime after a partial one). Cancellation and the
+// start deadline also end it.
 bool notify(const Job &job)
 {
     if (muted || !volume || late(job)) return true;
@@ -559,47 +631,85 @@ bool notify(const Job &job)
     // one before choosing a source. With card detect the state is current.
     if (!storage_info().card_detect) storage_rescan_wait(kMountWait);
     if (!current(job) || late(job)) return false;
-    Output out;
-    if (card_play("adhan.mp3", 0, 0, true, out, job) || card_play("adhan.wav", 0, 0, false, out, job)) return true;
+    Output out{volume.load()};
+    const auto ended = [&] { return started() || !current(job); };
+    if (card_play("adhan.mp3", 0, 0, true, out, job)) return true;
+    if (ended()) return false;
+    if (card_play("adhan.wav", 0, 0, false, out, job)) return true;
+    if (ended()) return false;
     if (const AdhanRecording *rec = recording()) {
-        // Only a copy verified on this mount; sync() runs on this task, so the
-        // pair cannot change while it is read.
-        char relative[kAdhanCardPathCapacity];
-        if (stored_index.load() == adhan_index(rec) && adhan_card_path(relative, sizeof(relative), *rec, ".mp3") &&
-            card_play(relative, rec->bytes, stored_card.load(), true, out, job)) {
-            return true;
-        }
-        if (current(job) && streaming && station_online() && !late(job)) {
-            Reader remote;
-            if (open_remote(remote, *rec, 0, kStreamFloor, job) == 200 &&
-                play_mp3(remote, rec->bytes, false, out, job)) {
-                return true;
-            }
-        }
+        if (play_stored(*rec, out, job)) return true;
+        if (ended()) return false;
+        if (streaming && play_stream(*rec, out, job)) return true;
+        if (ended()) return false;
     }
-    // Synthesized square-wave chime (~0.32 s at 500 Hz). Cancellation or an
-    // expired start deadline suppresses a late fallback.
-    if (!current(job) || late(job) || !out.start(kWavRate)) return false;
-    int16_t tone[256];
-    for (int i = 0; i < 256; ++i) tone[i] = (i % 32 < 16 ? 1700 : -1700);
-    for (int i = 0; i < 20 && current(job); ++i) if (!out.write(tone, 256, 1)) return false;
-    return out.drain(job);
+    return chime(out, job);
+}
+
+// One-time listen from the picker at the requested volume: the verified card
+// copy, else a stream. No chime substitutes for a recording that cannot play.
+bool preview(const Job &job)
+{
+    Output out{job.gain};
+    if (job.index < 0) return chime(out, job);
+    const AdhanRecording *rec = adhan_recording_at(size_t(job.index));
+    if (!rec) return false;
+    if (play_stored(*rec, out, job)) return true;
+    return !started() && play_stream(*rec, out, job);
 }
 
 void worker(void *)
 {
     Job job{};
+    unsigned failures = 0;  // Consecutive failed downloads since the last trigger
+    int64_t retry_at = 0;   // Next automatic download attempt, or 0
     for (;;) {
-        if (xQueueReceive(queue, &job, portMAX_DELAY) != pdTRUE) continue;
+        TickType_t wait = portMAX_DELAY;
+        if (retry_at) {
+            const int64_t left = retry_at - esp_timer_get_time();
+            wait = left > 0 ? TickType_t(left / 1000 / portTICK_PERIOD_MS) + 1 : 0;
+        }
+        if (xQueueReceive(queue, &job, wait) != pdTRUE) {
+            if (!retry_at || esp_timer_get_time() < retry_at) continue;
+            retry_at = 0;
+            if (!sync_fetch) continue;  // No longer permitted; a later trigger restarts.
+            job = Job{Action::Sync, true, generation.load(), 0, -1, 0};
+        }
+        if (job.action == Action::Sync && sync_restart.exchange(false)) {
+            failures = 0;
+            retry_at = 0;
+        }
         if (current(job)) {
             bool ok = true;
             switch (job.action) {
-            case Action::Play: ok = notify(job); break;
+            case Action::Play:
+                publish(MediaState::Idle);
+                ok = notify(job);
+                alert_done = job.token;
+                break;
+            case Action::Preview:
+                publish(MediaState::Idle);
+                previewing = true;
+                ok = preview(job);
+                previewing = false;
+                preview_failed = !ok && current(job);  // Superseded is not failed.
+                ++previews;
+                break;
             case Action::Sync:
                 if (const AdhanRecording *rec = recording()) {
+                    sync_wanted = true;  // Also for a timed retry: an interrupted sync runs again.
                     progress = 0;
                     ok = sync(*rec, job);
-                    if (ok) storage_refresh_capacity();
+                    if (ok) {
+                        storage_refresh_capacity();
+                        failures = 0;
+                    } else if (current(job) && job.fetch && storage_info().ready) {
+                        constexpr size_t steps = sizeof(kRetryUs) / sizeof(kRetryUs[0]);
+                        retry_at = esp_timer_get_time() + kRetryUs[std::min<size_t>(failures, steps - 1)];
+                        ++failures;
+                        ESP_LOGW(kTag, "Download of %s failed; retry %u in %lld s", rec->file, failures,
+                                 (long long)((retry_at - esp_timer_get_time()) / 1000000));
+                    }
                 } else {
                     publish(MediaState::NoSource);
                     sync_wanted = false;
@@ -611,9 +721,11 @@ void worker(void *)
             case Action::Stop: break;
             }
             if (current(job)) publish(ok ? MediaState::Idle : MediaState::Failed);
+        } else if (job.action == Action::Play) {
+            alert_done = job.token;  // Superseded before it started
         }
         if (sync_wanted && uxQueueMessagesWaiting(queue) == 0) {
-            Job again{Action::Sync, sync_fetch.load(), generation.load(), 0};
+            Job again{Action::Sync, sync_fetch.load(), generation.load(), 0, -1, 0};
             xQueueSend(queue, &again, 0);
         }
     }
@@ -635,16 +747,33 @@ void media_configure(const Preferences &p)
     selected = adhan_index(adhan_find(p.adhan));
     submit(Action::Stop);
 }
-void media_alert() { if (!muted && volume) submit(Action::Play); }
+void media_alert()
+{
+    if (!muted && volume) alert_token = submit(Action::Play);
+}
 void media_sync(bool fetch)
 {
     if (!queue) return;
     sync_fetch = fetch;
     sync_wanted = true;
+    sync_restart = true;
     // Waits behind playback and never interrupts a prayer. While another job
     // is queued, the worker starts the sync after that job.
-    Job job{Action::Sync, fetch, generation.load(), 0};
+    Job job{Action::Sync, fetch, generation.load(), 0, -1, 0};
     xQueueSend(queue, &job, 0);
+}
+void media_preview(const char *file, uint8_t level)
+{
+    if (!queue) return;
+    const unsigned latest = generation.load();
+    if (latest == alert_token.load() && alert_done.load() != latest) return;  // A prayer alert is queued or playing.
+    const AdhanRecording *rec = adhan_find(file);
+    if (file && file[0] && !rec) return;
+    preview_token = submit(Action::Preview, adhan_index(rec), level);
+}
+void media_stop_preview()
+{
+    if (queue && generation.load() == preview_token.load()) submit(Action::Stop);
 }
 void media_stop() { submit(Action::Stop); }
 unsigned media_stack_headroom()
@@ -660,6 +789,8 @@ void media_start() {}
 void media_configure(const Preferences &) {}
 void media_alert() {}
 void media_sync(bool) {}
+void media_preview(const char *, uint8_t) {}
+void media_stop_preview() {}
 void media_stop() {}
 unsigned media_stack_headroom() { return 0; }
 }

@@ -30,6 +30,9 @@ constexpr int kMaghrib = static_cast<int>(PrayerTimeSlot::Maghrib);
 lv_obj_t *screen, *keyboard, *toast_label, *wake_shield, *overlay, *storage_dialog;
 lv_timer_t *toast_timer;
 bool initialized, pending;
+// Latest fire-and-forget media request that still has to reach the controller.
+Command media_command{};
+bool media_owed;
 unsigned sent_at;
 Request sent_request = Request::Save;
 Page return_page = Page::Menu;
@@ -143,7 +146,7 @@ void back_clicked(lv_event_t *)
         if (settings_busy()) return;  // Formatting: stay until the result arrives
         show(Page::Device);
     } else if (page == Page::Adhan) {
-        show(Page::Alerts);  // Keep the draft; nothing was chosen.
+        show(Page::Alerts);  // Keep the draft with the choice; Save commits it.
     } else if (page_is_editor(page) && return_page == Page::Home) {
         go_home();
     } else {
@@ -415,6 +418,7 @@ void refresh(lv_timer_t *)
         if (state.storage_error) toast(Text::StorageError, true);
     }
     if (pending && sent_at != state.completed) complete_command();
+    if (media_owed) media_owed = !controller_send(media_command);
     if (page == Page::Home) {
         if (want_dark() != applied_dark) show(Page::Home);
         else kWidgets[kActiveWidget].refresh();
@@ -435,6 +439,8 @@ const char *t(Text key) { return tr(draft.prefs.locale, key); }
 
 void show(Page next)
 {
+    // A preview belongs to the picker: leaving it, by any route, stops it.
+    if (page == Page::Adhan && next != Page::Adhan) media_request(Request::StopPreview);
     page = next;
     ensure_theme();
     lv_obj_t *previous = screen;
@@ -520,6 +526,14 @@ bool send(Request request, uint32_t storage_token)
     sent_at = state.completed;
     sent_request = request;
     return true;
+}
+
+void media_request(Request request)
+{
+    media_command = {};
+    media_command.request = request;
+    if (request == Request::Preview) media_command.prefs = draft.prefs;  // Never the credentials
+    media_owed = !controller_send(media_command);
 }
 
 void attach_keyboard(lv_obj_t *textarea, bool numeric)

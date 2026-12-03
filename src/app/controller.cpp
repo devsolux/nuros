@@ -98,6 +98,17 @@ Result apply(Command &cmd)
 
 void dispatch(Command &cmd)
 {
+    if (cmd.request == Request::Preview) {
+        // Picker: hear the tapped recording once (asset name and volume of the draft).
+        if (adhan_selection_valid(cmd.prefs.adhan, sizeof(cmd.prefs.adhan)) && cmd.prefs.volume <= 100) {
+            media_preview(cmd.prefs.adhan, cmd.prefs.volume);
+        }
+        return;
+    }
+    if (cmd.request == Request::StopPreview) {
+        media_stop_preview();
+        return;
+    }
     state.result = Result::Ok;
     switch (cmd.request) {
     case Request::Save: state.result = apply(cmd); break;
@@ -117,6 +128,8 @@ void dispatch(Command &cmd)
         // Destructive: only for the card the user confirmed (token and CID).
         if (!storage_format(cmd.storage_token)) state.result = Result::Invalid;
         break;
+    case Request::Preview:
+    case Request::StopPreview: break;  // Handled above
     }
     ++state.completed;
 }

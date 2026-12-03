@@ -46,6 +46,7 @@ struct Widgets {
     lv_obj_t *wifi, *ssid, *password;
     lv_obj_t *media, *network, *time_status;
     lv_obj_t *adhan_status, *adhan_progress, *region, *recordings;
+    lv_obj_t *chosen_row, *preview_status, *preview_stop;
 } w;
 
 // Format page state survives rebuilds of the page.
@@ -58,6 +59,10 @@ bool device_formattable;   // The Device page shows the format action
 bool time_dirty;
 // Region shown by the Adhan picker; -1 selects the region of the current choice.
 int picker_region = -1;
+// One-time preview from the picker. `preview_base` is MediaInfo::previews when
+// the request was sent; a later value carries its result.
+bool preview_sent, preview_offline;
+uint8_t preview_base;
 
 // Persistent maps for button matrices (LVGL keeps the pointer).
 const char *asr_map[3];
@@ -725,15 +730,41 @@ lv_obj_t *size_label(lv_obj_t *parent, uint32_t bytes)
     return label;
 }
 
+// Check mark and highlight of a picker row (children: mark, labels, size).
+void mark_choice(lv_obj_t *item, bool chosen)
+{
+    lv_label_set_text(lv_obj_get_child(item, 0), chosen ? LV_SYMBOL_OK : "");
+    if (chosen) lv_obj_set_style_bg_color(item, palette.accent_soft, LV_PART_MAIN);
+    else lv_obj_remove_local_style_prop(item, LV_STYLE_BG_COLOR, LV_PART_MAIN);
+}
+
+// Plays the choice once. A recording that is neither the verified copy on the
+// card nor reachable online cannot play, which the picker says right away.
+void start_preview(const AdhanRecording *recording)
+{
+    const bool local = !recording || (std::strcmp(recording->file, state.prefs.adhan) == 0 && state.media.stored);
+    preview_offline = !local && !state.online;
+    preview_sent = !preview_offline;
+    preview_base = state.media.previews;
+    media_request(preview_offline ? Request::StopPreview : Request::Preview);
+}
+
+// Selects a row in the draft (Save commits it) and plays it once. The picker
+// stays open so that several recordings can be compared.
 void select_recording(lv_event_t *event)
 {
     const intptr_t key = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
+    const AdhanRecording *recording = key > 0 ? adhan_recording_at(size_t(key - 1)) : nullptr;
     std::memset(draft.prefs.adhan, 0, sizeof(draft.prefs.adhan));
-    if (const AdhanRecording *recording = key > 0 ? adhan_recording_at(size_t(key - 1)) : nullptr) {
-        snprintf(draft.prefs.adhan, sizeof(draft.prefs.adhan), "%s", recording->file);
-    }
-    show(Page::Alerts);  // Back to the edited page; Save commits the choice.
+    if (recording) snprintf(draft.prefs.adhan, sizeof(draft.prefs.adhan), "%s", recording->file);
+    lv_obj_t *item = lv_event_get_current_target_obj(event);
+    if (w.chosen_row && w.chosen_row != item) mark_choice(w.chosen_row, false);
+    mark_choice(item, true);
+    w.chosen_row = item;
+    start_preview(recording);
 }
+
+void stop_preview(lv_event_t *) { media_request(Request::StopPreview); }
 
 // One choice: check mark, title and size. `key` is the catalog index plus
 // one, or 0 for the chime.
@@ -754,13 +785,14 @@ void fill_recordings()
     const AdhanRegion *region = adhan_region_at(size_t(picker_region));
     const AdhanRecording *current = adhan_find(draft.prefs.adhan);
     lv_obj_t *focus = choice_row(w.recordings, t(Text::AdhanChime), nullptr, !current, 0);
+    w.chosen_row = current ? nullptr : focus;  // The choice may be in another region.
     for (unsigned i = 0; region && i < region->count; ++i) {
         const size_t index = size_t(region->first) + i;
         const AdhanRecording *recording = adhan_recording_at(index);
         if (!recording) break;
         lv_obj_t *item = choice_row(w.recordings, recording_title(*recording), recording, recording == current,
                                     intptr_t(index) + 1);
-        if (recording == current) focus = item;
+        if (recording == current) focus = w.chosen_row = item;
     }
     lv_obj_update_layout(w.recordings);
     lv_obj_scroll_to_view_recursive(focus, LV_ANIM_OFF);
@@ -794,6 +826,22 @@ void build_adhan(lv_obj_t *body)
     fill_recordings();
     lv_obj_t *hint = wrapped_text(body, t(Text::AdhanUserFile), &style_muted);
     lv_obj_set_style_pad_top(hint, 4, 0);
+    // Preview bar below the scrolling list, like the setup footer, so the
+    // status and Stop stay visible next to the tapped row: hint, playing,
+    // offline or failed.
+    lv_obj_t *bar = row(lv_obj_get_parent(body), kGap);
+    lv_obj_set_style_pad_hor(bar, kPad, 0);
+    lv_obj_set_style_pad_ver(bar, 10, 0);
+    lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    w.preview_status = wrapped_text(bar, t(Text::PreviewHint), &style_muted);
+    lv_obj_set_flex_grow(w.preview_status, 1);
+    lv_obj_set_width(w.preview_status, 0);  // Width from the flex grow
+    w.preview_stop = button(bar, t(Text::Stop), stop_preview, nullptr, &style_button_secondary);
+    lv_obj_set_hidden(w.preview_stop, true);
+    // The bar shortens the list: bring the choice into view again.
+    lv_obj_update_layout(lv_obj_get_parent(body));
+    lv_obj_t *focus = w.chosen_row ? w.chosen_row : lv_obj_get_child(w.recordings, 0);
+    if (focus) lv_obj_scroll_to_view_recursive(focus, LV_ANIM_OFF);
 }
 
 // Where the saved recording will play from. Empty for the chime and while the
@@ -806,6 +854,8 @@ void adhan_status_text(char *out, size_t size)
     Text status = Text::AdhanConsent;
     if (m.state == MediaState::Downloading) status = Text::Downloading;
     else if (m.stored) status = Text::AdhanStored;
+    else if (m.card_full) status = Text::AdhanNoSpace;
+    else if (!state.prefs.wifi && (state.prefs.downloads || state.prefs.streaming)) status = Text::AdhanWifi;
     else if (state.prefs.downloads && state.storage.ready) status = Text::AdhanPending;
     else if (state.prefs.streaming) status = Text::AdhanStream;
     snprintf(out, size, "%s", t(status));
@@ -826,6 +876,7 @@ void open_adhan(lv_event_t *)
 {
     collect_alerts();  // Keep unsaved switches and the volume in the draft.
     picker_region = -1;
+    preview_sent = preview_offline = false;
     show(Page::Adhan);
 }
 #endif
@@ -862,7 +913,7 @@ void build_alerts(lv_obj_t *body)
     lv_obj_set_hidden(w.adhan_progress, true);
     w.stream = switch_row(body, t(Text::Streaming), draft.prefs.streaming);
     w.download = switch_row(body, t(Text::Downloads), draft.prefs.downloads);
-    if (state.prefs.downloads && adhan_find(state.prefs.adhan)) {
+    if (state.prefs.downloads && state.prefs.wifi && adhan_find(state.prefs.adhan)) {
         lv_obj_t *download = button(body, t(Text::Download), media_action,
                                     reinterpret_cast<void *>(intptr_t(Request::Download)), &style_button_secondary);
         lv_obj_set_width(download, lv_pct(100));
@@ -1170,6 +1221,7 @@ void settings_reset_state()
 {
     time_dirty = false;
     picker_region = -1;
+    preview_sent = preview_offline = false;
 }
 
 void settings_build(Page target, lv_obj_t *body)
@@ -1231,6 +1283,16 @@ void settings_refresh(Page target)
         const bool loading = buffer[0] && state.media.state == MediaState::Downloading;
         if (lv_obj_is_hidden(w.adhan_progress) == loading) lv_obj_set_hidden(w.adhan_progress, !loading);
         if (loading) lv_bar_set_value(w.adhan_progress, state.media.percent, LV_ANIM_OFF);
+    }
+    if (target == Page::Adhan && w.preview_status) {
+        const MediaInfo &m = state.media;
+        const bool playing = m.state == MediaState::Playing && m.previewing;
+        Text note = Text::PreviewHint;
+        if (playing) note = Text::Playing;
+        else if (preview_offline) note = Text::PreviewOffline;
+        else if (preview_sent && m.previews != preview_base && m.preview_failed) note = Text::PreviewFailed;
+        set_text(w.preview_status, t(note));
+        if (lv_obj_is_hidden(w.preview_stop) == playing) lv_obj_set_hidden(w.preview_stop, !playing);
     }
     if (target == Page::Wifi && w.network) {
         set_text(w.network, t(state.online ? Text::Online : Text::Offline));

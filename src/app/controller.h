@@ -13,7 +13,9 @@
 
 namespace nuros {
 
-enum class Request : uint8_t { Save, Reset, Rescan, Download, Stop, TestSound, FormatCard };
+// Preview and StopPreview are fire-and-forget: they leave `result` and
+// `completed` untouched, so they never overwrite the outcome of a pending Save.
+enum class Request : uint8_t { Save, Reset, Rescan, Download, Stop, TestSound, FormatCard, Preview, StopPreview };
 
 struct Command {
     Request request = Request::Save;
