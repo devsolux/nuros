@@ -18,7 +18,7 @@ Location and prayer preferences are not encrypted at rest. A person with physica
 
 ## Files and inputs
 
-User text input is bounded (coordinates, rules, SSID, password). Custom timezone rules are validated against a strict POSIX subset before use. Media uses fixed or digest-derived paths under `/sd/nuros`, a size-bounded staging file and SHA-256 verification before promotion. User-supplied WAV files are treated as untrusted input and checked against the supported header and size limit. The firmware never formats a card or deletes user files.
+User text input is bounded (coordinates, rules, SSID, password). Custom timezone rules are validated against a strict POSIX subset before use. Media uses fixed or digest-derived paths under `/sd/nuros`, a size-bounded staging file and SHA-256 verification before promotion. User-supplied WAV files are treated as untrusted input and checked against the supported header and size limit. The firmware never deletes user files. Formatting is limited to a card that has no readable FAT volume. It requires a confirmation on the device, and the firmware verifies that the card is the one the user confirmed. [Format recovery](STORAGE.md#format-recovery)
 
 ## Factory reset and recovery
 

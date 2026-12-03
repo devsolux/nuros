@@ -9,7 +9,7 @@ The interface is designed for the 4-inch 480 × 480 touch panel: large touch tar
 | File | Responsibility |
 | --- | --- |
 | `src/ui/theme.*` | Palettes, fonts, shared styles and widget factories (`card`, `row`, `column`, `button`, `icon_button`, `text`). |
-| `src/ui/screens.cpp` | Shell: screen lifecycle, navigation, page header, setup wizard frame, keyboard, toasts, prayer alert overlay, theme selection, backlight dimming and the widget registry. |
+| `src/ui/screens.cpp` | Shell: screen lifecycle, navigation, page header, setup wizard frame, keyboard, toasts, prayer alert overlay, SD format dialog ([Storage](STORAGE.md#format-recovery)), theme selection, backlight dimming and the widget registry. |
 | `src/ui/home.cpp` | Prayer widget: status bar, clock, Hijri date, next-prayer card and the daily grid. |
 | `src/ui/settings.cpp` | Settings menu, editor pages and setup steps. |
 | `src/ui/ui.h` | Internal interface shared by those files. |

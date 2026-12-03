@@ -22,7 +22,7 @@ These instructions apply to every coding agent and contributor (Codex, Claude Co
 ## Product policies
 
 - Prayer times work offline whenever the clock is valid. Alerts require a valid clock, per-prayer consent and the alert ledger; stale alerts are never replayed. [Prayer calculation](docs/PRAYER_CALCULATION.md)
-- Audio is local-first: user recording, verified SD asset, consented stream, chime, then visual notice. Never format cards or delete user files. Keep the SD free-space reserve. [Audio](docs/AUDIO.md)
+- Audio is local-first: user recording, verified SD asset, consented stream, chime, then visual notice. Never delete user files. Format a card only through the storage manager's confirmed format flow, for the card the user confirmed on the device. Keep the SD free-space reserve. [Audio](docs/AUDIO.md)
 - Keep secrets out of source, logs and persistence unless a supported protection design is adopted. No telemetry, accounts or mandatory cloud services. [Security](docs/SECURITY.md)
 - Use semantic message keys and the embedded font subset for all ten locales. Keep business logic out of rendering code. [Internationalization](docs/INTERNATIONALIZATION.md)
 

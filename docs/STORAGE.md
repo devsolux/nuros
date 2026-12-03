@@ -10,9 +10,10 @@ The microSD card is an optional, hot-swappable secondary volume for media, logs 
 | `Debouncing` | Waiting for the card-detect contacts to settle. A mounted volume keeps serving. | Sample after the debounce interval |
 | `Mounting` | SPI-mode initialization and FAT mount in progress | Mount result |
 | `Ready` | Volume mounted at `/sd` and accepting leases | Removal, swap, failed status probe |
-| `Error` | Card present but unusable (see fault) | Removal, explicit rescan |
+| `Error` | Card present but unusable (see fault) | Removal, explicit rescan, confirmed format |
+| `Formatting` | User-confirmed format in progress | Format result, then a new mount attempt |
 
-Faults: `NoFilesystem` (unformatted, exFAT or NTFS), `Corrupt`, `CardInit`, `Io` (stopped responding while mounted), `Bus` (shared bus unavailable) and `NoMemory`. The firmware never formats a card. A failed mount is not retried automatically. Only an explicit rescan or a physical removal followed by reinsertion starts another attempt, so a defective card cannot cause a CPU-bound retry loop.
+Faults: `NoFilesystem` (unformatted, exFAT or NTFS), `Corrupt`, `CardInit`, `Io` (stopped responding while mounted), `Bus` (shared bus unavailable), `NoMemory` and `FormatFailed`. The firmware formats a card only through the confirmed flow described under format recovery. A failed mount is not retried automatically. Only an explicit rescan or a physical removal followed by reinsertion starts another attempt, so a defective card cannot cause a CPU-bound retry loop.
 
 Transitions between stable states are posted on the default ESP-IDF event loop as `NUROS_STORAGE_EVENT` with `SD_STATE_READY`, `SD_STATE_REMOVED` or `SD_STATE_ERROR` and a `StorageInfo` payload. The UI does not subscribe to these events, because only the main task may call LVGL. It reads the card state from the controller snapshot every 250 ms.
 
@@ -34,6 +35,20 @@ With card detect, the interrupt handler only disables its own interrupt and send
 | Contact bounce on a seated card | CMD13 succeeds; the volume stays mounted. |
 | Reinsert into a socket in `Error` within the debounce interval | Stays `Error`; use Rescan. |
 
+## Format recovery
+
+FatFs in this ESP-IDF build creates FAT12, FAT16 and FAT32 volumes (`FF_USE_MKFS 1`). It cannot read or create exFAT (`FF_FS_EXFAT 0`), and it has no in-place conversion. Making an exFAT, NTFS, unformatted or damaged card usable therefore means formatting it, which erases every file. FreeRTOS provides no file system of its own; formatting runs on the storage manager task like any other card operation.
+
+| Step | Behavior |
+| --- | --- |
+| Offer | When the card initialized but its volume cannot be mounted (`NoFilesystem`, `Corrupt` or `FormatFailed`), a dialog offers **Format card** or **Not now**. **Not now** applies to that evaluation; reinsertion or rescan offers it again. The dialog is not shown during first-run setup, and the prayer alert stays on top. **Settings → Device** offers the same action. |
+| Confirm | The confirmation page shows the card size and the fault, and warns that all files will be erased. It sends `Request::FormatCard` with the `card_token` of the evaluation it displays. |
+| Guard | `storage_format()` rejects the request unless the stable state is still formattable and the token is unchanged. The manager re-initializes the card and compares its CID (manufacturer, product, serial) with the card whose mount failed. A different card is never formatted; it is evaluated normally instead. |
+| Format | `f_mkfs` with FAT32 for cards of 2 GiB and more and FAT16 below, two FATs, an MBR partition and the data area aligned to the card's allocation unit (typically 4 MiB). It uses an 8 KiB internal DMA work buffer, or 4 KiB if memory is low. While formatting, every sector transfer re-checks the card-detect switch, so a removal aborts at the next sector. |
+| Result | The manager mounts the card again (`SD_STATE_READY` on success) and increments `StorageInfo::formats`. The page shows a progress spinner, blocks back navigation and automatic return to the home screen, then reports **Card formatted** or **Formatting failed**. |
+
+If power fails during formatting, the card is left without a readable volume, and the next insertion offers to format it again.
+
 ## Bus arbitration
 
 SCK 48 and MOSI 47 first carry the ST7701S panel commands. The panel driver deletes its command interface during the display start; only then does the board hand the lines to the SPI2 host. All users take one board-level mutex: the panel during its command batch, the manager during card initialization, interface reset and probes, and each sector transfer. A device-specific mutex does not protect the shared lines. Every wait is bounded: 1 s per sector transfer, 2 s for initialization and 100 ms for a probe. A probe that cannot obtain the bus is inconclusive and leaves the volume mounted. If the display fails, the handoff never happens and SD access stays disabled. [Bus API](../src/board/spi_bus.h)
@@ -54,7 +69,7 @@ If a holder does not release in time, the interface is still reset, but VFS unre
 
 The manager runs at priority 2 with a 5 KiB stack and is pinned to core 1. The media worker runs at 3 and the controller at 4, so audio and the clock preempt mounting. The UI task stays on core 0. Card initialization and the first free-space scan run on this task before `Ready` is published. The task performs bounded work and is not subscribed to the task watchdog.
 
-The controller starts the manager after it has published the first snapshot, so first-run setup appears immediately and never waits for a card. The manager does not create, write or delete files; it only mounts, probes and unmounts. Defaults and preferences are never written to the card.
+The controller starts the manager after it has published the first snapshot, so first-run setup appears immediately and never waits for a card. The manager does not create, write or delete files; it mounts, probes, unmounts and, on a confirmed request, formats. Defaults and preferences are never written to the card. The format dialog is not shown during first-run setup.
 
 ## Integration
 
@@ -104,7 +119,7 @@ Rules:
 - Declare the lease before any `FILE *` or `Reader` that uses the volume, so files close before the lease is released.
 - Check every return value. `ESP_ERR_INVALID_STATE` from `SdFile` means the card was removed; close the file and wait for `SD_STATE_READY`.
 - After a critical write, call `fsync()` (`SdFile::write` with `Durability::Sync`, or `sync()`) before reporting success.
-- Keep `kStorageReserveBytes` (1 MiB) free; never delete user files or format.
+- Keep `kStorageReserveBytes` (1 MiB) free. Never delete user files. Only the storage manager formats, through `storage_format()`.
 - Do not take a lease, wait, or perform file I/O in the UI task, an event handler, a timer callback or an ISR. `storage_rescan_wait()` blocks and is for worker tasks only.
 
 ### Subscribing to events
@@ -124,4 +139,4 @@ esp_event_handler_register(NUROS_STORAGE_EVENT, ESP_EVENT_ANY_ID, on_storage, nu
 
 ## Verification status
 
-Host tests cover the decision rules (`sd_policy`). All three firmware environments build without warnings from project sources. The card-detect and supply-switch path was compile-checked once with a temporary configuration that listed GPIO 43 and 44 as spare. A pin owned by another function triggers the expected `#error`. Mounting, removal during playback and download, debouncing, deferred unmount and supply switching have not been verified on hardware. The reference board can exercise only the path without card detect.
+Host tests cover the decision rules (`sd_policy`), including format eligibility. The format dialog and pages were reviewed in the host UI preview (English dark and light, German, French, Arabic RTL). Formatting has not been run on a card. All three firmware environments build without warnings from project sources. The card-detect and supply-switch path was compile-checked once with a temporary configuration that listed GPIO 43 and 44 as spare. A pin owned by another function triggers the expected `#error`. Mounting, removal during playback and download, debouncing, deferred unmount and supply switching have not been verified on hardware. The reference board can exercise only the path without card detect.

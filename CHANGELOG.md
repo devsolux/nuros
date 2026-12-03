@@ -19,3 +19,4 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - Manufacturer-verified 16 MHz panel timing and GT911 touch detection at either I²C address.
 - Host unit tests for calculation, civil time, scheduling and localization, and a host UI preview renderer.
 - microSD hot-swap storage manager on all profiles: optional debounced card-detect interrupt, removal probes on boards without a switch, gated I/O that fails fast on removal, file leases with deferred unmount, a shared SPI bus mutex with an explicit panel handoff, and `NUROS_STORAGE_EVENT` notifications.
+- Format recovery for SD cards that NurOS cannot read (exFAT, NTFS, unformatted or damaged). A dialog offers to format the card. A confirmation page shows its size, warns that every file will be erased and reports progress. The card is formatted as FAT32 (FAT16 up to 2 GB) only if its hardware identity still matches the confirmed card.

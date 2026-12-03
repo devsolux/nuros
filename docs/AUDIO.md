@@ -10,7 +10,7 @@ Use a recording you have permission to reproduce. The implemented decoder accept
 ffmpeg -n -i input-audio -map_metadata -1 -fflags +bitexact -flags:a +bitexact -ac 1 -ar 16000 -c:a pcm_s16le adhan.wav
 ```
 
-Place the file at the root of a FAT-formatted microSD as `adhan.wav`. Mount occurs at startup and a removed card is unmounted automatically. On the reference board, which has no card-detect switch, use **Settings → Sound and storage → Rescan card** after inserting a card; an alert also checks the socket. [Storage](STORAGE.md) The device reports free and total capacity in MiB. An 8 GB card is a practical starting point. Smaller and larger FAT cards are eligible according to available bytes. Firmware never formats the card.
+Place the file at the root of a FAT-formatted microSD as `adhan.wav`. Mount occurs at startup and a removed card is unmounted automatically. On the reference board, which has no card-detect switch, use **Settings → Sound and storage → Rescan card** after inserting a card; an alert also checks the socket. [Storage](STORAGE.md) The device reports free and total capacity in MiB. An 8 GB card is a practical starting point. Smaller and larger FAT cards are eligible according to available bytes. The firmware offers to format a card only when it cannot read it (exFAT, NTFS, unformatted or damaged), and only after you confirm on the device. [Format recovery](STORAGE.md#format-recovery)
 
 ## Source selection
 
