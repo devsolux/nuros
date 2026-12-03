@@ -218,12 +218,14 @@ int render_audio(const std::string &out)
         const char *file;
         MediaState state;
         bool stored;
+        bool wifi;
     } scenarios[] = {
-        {"audio-alerts-stored", 0, Theme::Dark, "mishary-rashid-alafasy-1-kuwait.mp3", MediaState::Ready, true},
+        {"audio-alerts-stored", 0, Theme::Dark, "mishary-rashid-alafasy-1-kuwait.mp3", MediaState::Ready, true, true},
         {"audio-alerts-downloading", 0, Theme::Light, "adhan-fajr-al-haram-al-maki.mp3", MediaState::Downloading,
-         false},
-        {"audio-alerts-chime", 0, Theme::Dark, "", MediaState::NoCard, false},
-        {"audio-alerts-ar", 7, Theme::Dark, "adhan-fajr-al-haram-al-maki.mp3", MediaState::Ready, true},
+         false, true},
+        {"audio-alerts-chime", 0, Theme::Dark, "", MediaState::NoCard, false, true},
+        {"audio-alerts-ar", 7, Theme::Dark, "adhan-fajr-al-haram-al-maki.mp3", MediaState::Ready, true, true},
+        {"audio-alerts-no-wifi", 0, Theme::Dark, "adhan-fajr-al-haram-al-maki.mp3", MediaState::NoCard, false, false},
     };
     for (const auto &s : scenarios) {
         base_snapshot(s.locale, s.theme, false);
@@ -231,6 +233,8 @@ int render_audio(const std::string &out)
         fake.prefs.muted = 0;
         fake.prefs.downloads = 1;
         fake.prefs.streaming = 1;
+        fake.prefs.wifi = s.wifi;
+        fake.online = s.wifi;
         fake.storage.ready = s.state != MediaState::NoCard;
         fake.storage.state = fake.storage.ready ? SdState::Ready : SdState::NoCard;
         fake.media.state = s.state;
@@ -342,6 +346,16 @@ int main(int argc, char **argv)
         ui::show(ui::Page::Adhan);
         capture(out, p.name);
     }
+    // A one-time preview in progress: status and Stop button.
+    base_snapshot(0, Theme::Dark, false);
+    std::snprintf(fake.prefs.adhan, sizeof(fake.prefs.adhan), "%s", "adhan-fajr-al-haram-al-maki.mp3");
+    run(2);
+    editor(ui::Page::Alerts);
+    ui::show(ui::Page::Adhan);
+    fake.media.state = MediaState::Playing;
+    fake.media.previewing = true;
+    run(2);
+    capture(out, "page-adhan-playing");
 
     // microSD format recovery
     const struct {
