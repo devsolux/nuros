@@ -67,3 +67,33 @@ TEST_CASE(date_format_per_locale)
     format_date(out, sizeof(out), static_cast<unsigned>(Locale::ChineseSimplified), 2026, 3, 9);
     CHECK(equals(out, "2026年3月9日"));
 }
+
+TEST_CASE(weekday_and_clock_helpers)
+{
+    CHECK(weekday(2026, 12, 3) == 3);   // Thursday
+    CHECK(weekday(2000, 1, 1) == 5);    // Saturday
+    CHECK(weekday(2028, 2, 29) == 1);   // Tuesday
+    CHECK(equals(weekday_name(static_cast<unsigned>(Locale::German), 2026, 12, 3), "Donnerstag"));
+
+    char out[32];
+    format_clock(out, sizeof(out), false, 9 * 60 + 5);
+    CHECK(equals(out, "09:05"));
+    format_clock(out, sizeof(out), true, 0);
+    CHECK(equals(out, "12:00"));
+    format_clock(out, sizeof(out), true, 13 * 60 + 52);
+    CHECK(equals(out, "1:52"));
+    CHECK(equals(period_text(0, false, 600), ""));
+    CHECK(equals(period_text(0, true, 0), "AM"));
+    CHECK(equals(period_text(0, true, 12 * 60), "PM"));
+}
+
+TEST_CASE(hijri_format)
+{
+    char out[64];
+    format_hijri(out, sizeof(out), static_cast<unsigned>(Locale::English), 1448, 6, 12);
+    CHECK(equals(out, "12 Jumada al-Akhirah 1448"));
+    format_hijri(out, sizeof(out), static_cast<unsigned>(Locale::Turkish), 1447, 9, 1);
+    CHECK(equals(out, "1 Ramazan 1447"));
+    format_hijri(out, sizeof(out), static_cast<unsigned>(Locale::English), 1448, 13, 1);
+    CHECK(equals(out, "1/13/1448"));
+}

@@ -25,6 +25,8 @@ const char *const messages[][kLocaleCount] = {
 
 static_assert(sizeof(messages) / sizeof(messages[0]) == static_cast<size_t>(Text::Count),
               "One row per key");
+static_assert(static_cast<int>(Text::Sunday) - static_cast<int>(Text::Monday) == 6, "Weekday keys are contiguous");
+static_assert(static_cast<int>(Text::DhuHijjah) - static_cast<int>(Text::Muharram) == 11, "Month keys are contiguous");
 
 Locale locale_of(unsigned locale)
 {
@@ -60,6 +62,20 @@ void format_time(char *out, size_t size, unsigned locale, bool twelve, int minut
     }
 }
 
+void format_clock(char *out, size_t size, bool twelve, int minutes)
+{
+    if (minutes < 0 || minutes >= 24 * 60) minutes = 0;
+    const int hour = minutes / 60;
+    if (twelve) snprintf(out, size, "%d:%02d", hour % 12 ? hour % 12 : 12, minutes % 60);
+    else snprintf(out, size, "%02d:%02d", hour, minutes % 60);
+}
+
+const char *period_text(unsigned locale, bool twelve, int minutes)
+{
+    if (!twelve) return "";
+    return tr(locale, (minutes % (24 * 60)) < 12 * 60 ? Text::AM : Text::PM);
+}
+
 void format_date(char *out, size_t size, unsigned locale, int year, int month, int day)
 {
     switch (locale_of(locale)) {
@@ -70,6 +86,32 @@ void format_date(char *out, size_t size, unsigned locale, int year, int month, i
     case Locale::Dutch: snprintf(out, size, "%02d-%02d-%04d", day, month, year); break;
     default: snprintf(out, size, "%02d/%02d/%04d", day, month, year); break;
     }
+}
+
+int weekday(int year, int month, int day)
+{
+    // Sakamoto's algorithm yields 0 = Sunday; convert to 0 = Monday.
+    static const int offsets[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    if (month < 1 || month > 12) return 0;
+    if (month < 3) year -= 1;
+    const int sunday_based = (year + year / 4 - year / 100 + year / 400 + offsets[month - 1] + day) % 7;
+    return (sunday_based + 6) % 7;
+}
+
+const char *weekday_name(unsigned locale, int year, int month, int day)
+{
+    return tr(locale, static_cast<Text>(static_cast<int>(Text::Monday) + weekday(year, month, day)));
+}
+
+void format_hijri(char *out, size_t size, unsigned locale, int year, int month, int day)
+{
+    if (month < 1 || month > 12) {
+        snprintf(out, size, "%d/%d/%d", day, month, year);
+        return;
+    }
+    const char *name = tr(locale, static_cast<Text>(static_cast<int>(Text::Muharram) + month - 1));
+    if (locale_of(locale) == Locale::ChineseSimplified) snprintf(out, size, "%d年 %s %d日", year, name, day);
+    else snprintf(out, size, "%d %s %d", day, name, year);
 }
 
 }  // namespace nuros

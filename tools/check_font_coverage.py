@@ -9,14 +9,17 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-FONT = ROOT / "src/ui/nuros_font.c"
+FONTS = [ROOT / "src/ui/nuros_font_20.c", ROOT / "src/ui/nuros_font_28.c"]
 SOURCES = [ROOT / "src/ui/messages.inc", ROOT / "src/ui/strings.cpp"]
 # LVGL's default font supplies symbols; control characters need no glyph.
 IGNORED = {"\n", "\t", "\r"}
 
 
 def font_codepoints() -> set[int]:
-    return {int(code, 16) for code in re.findall(r"/\* U\+([0-9A-Fa-f]+) ", FONT.read_text(encoding="utf-8"))}
+    """Characters present in every multilingual font."""
+    sets = [{int(code, 16) for code in re.findall(r"/\* U\+([0-9A-Fa-f]+) ", font.read_text(encoding="utf-8"))}
+            for font in FONTS]
+    return set.intersection(*sets)
 
 
 def string_literals(text: str) -> str:

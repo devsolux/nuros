@@ -1,0 +1,932 @@
+// Settings menu, editor pages and first-run steps. Each editor page builds its
+// widgets from the draft and copies them back in settings_collect().
+
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "app/clock.h"
+#include "board/pins.h"
+#include "esp_app_desc.h"
+#include "sdkconfig.h"
+#include "ui.h"
+
+namespace nuros::ui {
+namespace {
+
+const Text kSlotNames[kPrayerTimeSlotCount] = {Text::Fajr, Text::Sunrise, Text::Dhuhr, Text::Asr,
+                                               Text::Maghrib, Text::Isha, Text::Qiyam};
+constexpr int kAlertSlots[kAlertCount] = {0, 2, 3, 4, 5};
+constexpr uint8_t kIdleChoices[] = {0, 1, 3, 5, 10, 30, 60};
+constexpr int kIdleChoiceCount = sizeof(kIdleChoices) / sizeof(kIdleChoices[0]);
+
+// ---------------------------------------------------------------------------
+// Stepper: [label]  [-]  value  [+]
+// ---------------------------------------------------------------------------
+enum class StepKind : uint8_t { SignedMinutes, Tenths, Minutes };
+
+struct Stepper {
+    lv_obj_t *value;
+    int current, min, max, step;
+    StepKind kind;
+};
+
+constexpr int kMaxSteppers = 10;
+Stepper steppers[kMaxSteppers];
+int stepper_count;
+
+struct Widgets {
+    lv_obj_t *lat, *lon, *zone, *rule;
+    lv_obj_t *day, *month, *year, *hour, *minute, *period;
+    lv_obj_t *method, *asr, *high_lat, *qiyam;
+    Stepper *fajr_angle, *isha_angle, *interval, *offsets[kPrayerAdjustmentCount];
+    lv_obj_t *alerts[kAlertCount], *muted, *volume, *stream, *download;
+    lv_obj_t *theme, *twelve, *brightness, *idle;
+    lv_obj_t *wifi, *ssid, *password;
+    lv_obj_t *media, *network, *time_status;
+} w;
+
+bool time_dirty;
+
+// Persistent maps for button matrices (LVGL keeps the pointer).
+const char *asr_map[3];
+const char *theme_map[4];
+
+bool checked(lv_obj_t *obj) { return lv_obj_has_state(obj, LV_STATE_CHECKED); }
+
+void format_step(const Stepper &s, char *out, size_t size)
+{
+    switch (s.kind) {
+    case StepKind::SignedMinutes:
+        if (s.current == 0) snprintf(out, size, "0 %s", t(Text::MinutesShort));
+        else snprintf(out, size, "%+d %s", s.current, t(Text::MinutesShort));
+        break;
+    case StepKind::Tenths: snprintf(out, size, "%d.%d\u00B0", s.current / 10, s.current % 10); break;
+    case StepKind::Minutes: snprintf(out, size, "%d %s", s.current, t(Text::MinutesShort)); break;
+    }
+}
+
+void step_clicked(lv_event_t *event)
+{
+    auto *s = static_cast<Stepper *>(lv_event_get_user_data(event));
+    lv_obj_t *target = lv_event_get_target_obj(event);
+    const int direction = reinterpret_cast<intptr_t>(lv_obj_get_user_data(target)) > 0 ? 1 : -1;
+    const int next = s->current + direction * s->step;
+    if (next < s->min || next > s->max) return;
+    s->current = next;
+    char buffer[24];
+    format_step(*s, buffer, sizeof(buffer));
+    lv_label_set_text(s->value, buffer);
+}
+
+lv_obj_t *step_button(lv_obj_t *parent, const char *symbol, int direction, Stepper *s)
+{
+    lv_obj_t *b = icon_button(parent, symbol, nullptr);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_user_data(b, reinterpret_cast<void *>(intptr_t(direction)));
+    lv_obj_add_event_cb(b, step_clicked, LV_EVENT_CLICKED, s);
+    lv_obj_add_event_cb(b, step_clicked, LV_EVENT_LONG_PRESSED_REPEAT, s);
+    return b;
+}
+
+Stepper *stepper(lv_obj_t *parent, const char *title, int value, int min, int max, int step, StepKind kind)
+{
+    if (stepper_count >= kMaxSteppers) return nullptr;
+    Stepper *s = &steppers[stepper_count++];
+    *s = {nullptr, value, min, max, step, kind};
+    lv_obj_t *box = card(parent);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(box, 8, 0);
+    lv_obj_set_style_pad_ver(box, 8, 0);
+    lv_obj_t *label = text(box, title);
+    lv_obj_set_flex_grow(label, 1);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+    step_button(box, LV_SYMBOL_MINUS, -1, s);
+    s->value = text(box, "");
+    lv_obj_set_width(s->value, 96);
+    lv_obj_set_style_text_align(s->value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_base_dir(s->value, LV_BASE_DIR_LTR, 0);
+    step_button(box, LV_SYMBOL_PLUS, 1, s);
+    char buffer[24];
+    format_step(*s, buffer, sizeof(buffer));
+    lv_label_set_text(s->value, buffer);
+    return s;
+}
+
+// ---------------------------------------------------------------------------
+// Common building blocks
+// ---------------------------------------------------------------------------
+lv_obj_t *section(lv_obj_t *parent, Text title)
+{
+    lv_obj_t *label = text(parent, t(title), &style_muted);
+    lv_obj_set_style_pad_top(label, 4, 0);
+    return label;
+}
+
+lv_obj_t *list_row(lv_obj_t *parent, const char *icon, const char *title, const char *subtitle,
+                   lv_event_cb_t callback, void *user_data)
+{
+    lv_obj_t *item = lv_obj_create(parent);
+    lv_obj_remove_style_all(item);
+    lv_obj_add_style(item, &style_row, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(item, palette.surface_alt, LV_STATE_PRESSED);
+    lv_obj_set_size(item, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(item, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(item, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(item, false);
+    lv_obj_add_event_cb(item, callback, LV_EVENT_CLICKED, user_data);
+    if (icon) {
+        lv_obj_t *symbol = text(item, icon);
+        lv_obj_set_style_text_font(symbol, &font_heading, 0);
+        lv_obj_set_style_text_color(symbol, palette.accent, 0);
+        lv_obj_set_width(symbol, 36);
+        lv_obj_set_style_text_align(symbol, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    lv_obj_t *labels = column(item, 0);
+    lv_obj_set_flex_grow(labels, 1);
+    lv_obj_t *main = text(labels, title);
+    lv_obj_set_width(main, lv_pct(100));
+    lv_label_set_long_mode(main, LV_LABEL_LONG_MODE_DOTS);
+    if (subtitle && *subtitle) {
+        lv_obj_t *detail = text(labels, subtitle, &style_muted);
+        lv_obj_set_width(detail, lv_pct(100));
+        lv_label_set_long_mode(detail, LV_LABEL_LONG_MODE_DOTS);
+    }
+    return item;
+}
+
+lv_obj_t *switch_row(lv_obj_t *parent, const char *title, bool on)
+{
+    lv_obj_t *box = card(parent);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(box, 12, 0);
+    lv_obj_t *label = text(box, title);
+    lv_obj_set_flex_grow(label, 1);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_t *toggle = lv_switch_create(box);
+    lv_obj_set_size(toggle, 64, 34);
+    if (on) lv_obj_add_state(toggle, LV_STATE_CHECKED);
+    return toggle;
+}
+
+void slider_value_changed(lv_event_t *event)
+{
+    lv_obj_t *slider = lv_event_get_target_obj(event);
+    auto *label = static_cast<lv_obj_t *>(lv_event_get_user_data(event));
+    lv_label_set_text_fmt(label, "%d%%", int(lv_slider_get_value(slider)));
+}
+
+lv_obj_t *slider_card(lv_obj_t *parent, Text title, int min, int max, int value)
+{
+    lv_obj_t *box = card(parent);
+    lv_obj_set_style_pad_row(box, 14, 0);
+    lv_obj_t *head = row(box, 8);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    text(head, t(title));
+    lv_obj_t *value_label = text(head, "", &style_muted);
+    lv_label_set_text_fmt(value_label, "%d%%", value);
+    lv_obj_t *slider = lv_slider_create(box);
+    lv_obj_set_width(slider, lv_pct(94));
+    lv_obj_set_align(slider, LV_ALIGN_CENTER);
+    lv_slider_set_range(slider, min, max);
+    lv_slider_set_value(slider, value, LV_ANIM_OFF);
+    lv_obj_set_style_pad_bottom(box, 20, 0);
+    lv_obj_add_event_cb(slider, slider_value_changed, LV_EVENT_VALUE_CHANGED, value_label);
+    return slider;
+}
+
+lv_obj_t *segmented(lv_obj_t *parent, const char **map, unsigned selected)
+{
+    lv_obj_t *matrix = lv_buttonmatrix_create(parent);
+    lv_buttonmatrix_set_map(matrix, map);
+    lv_buttonmatrix_set_button_ctrl_all(matrix, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+    lv_buttonmatrix_set_one_checked(matrix, true);
+    lv_buttonmatrix_set_button_ctrl(matrix, selected, LV_BUTTONMATRIX_CTRL_CHECKED);
+    lv_obj_set_size(matrix, lv_pct(100), 60);
+    lv_obj_set_style_pad_all(matrix, 4, 0);
+    lv_obj_set_style_radius(matrix, 14, 0);
+    return matrix;
+}
+
+unsigned segmented_value(lv_obj_t *matrix, unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        if (lv_buttonmatrix_has_button_ctrl(matrix, i, LV_BUTTONMATRIX_CTRL_CHECKED)) return i;
+    }
+    return 0;
+}
+
+lv_obj_t *dropdown(lv_obj_t *parent, const char *options, unsigned selected)
+{
+    lv_obj_t *menu = lv_dropdown_create(parent);
+    lv_dropdown_set_options(menu, options);
+    lv_dropdown_set_selected(menu, selected);
+    lv_obj_set_width(menu, lv_pct(100));
+    lv_obj_add_style(menu, &style_input, LV_PART_MAIN);
+    return menu;
+}
+
+lv_obj_t *field(lv_obj_t *parent, const char *caption, const char *initial, unsigned max_length, bool numeric,
+                const char *placeholder = nullptr)
+{
+    text(parent, caption, &style_muted);
+    lv_obj_t *area = lv_textarea_create(parent);
+    lv_textarea_set_one_line(area, true);
+    lv_textarea_set_max_length(area, max_length);
+    lv_textarea_set_text(area, initial);
+    if (placeholder) lv_textarea_set_placeholder_text(area, placeholder);
+    if (numeric) lv_textarea_set_accepted_chars(area, "0123456789.-");
+    lv_obj_set_width(area, lv_pct(100));
+    lv_obj_add_style(area, &style_input, LV_PART_MAIN);
+    lv_obj_set_style_border_color(area, palette.accent, LV_STATE_FOCUSED);
+    attach_keyboard(area, numeric);
+    return area;
+}
+
+bool parse_number(lv_obj_t *area, double low, double high, double &out)
+{
+    const char *s = lv_textarea_get_text(area);
+    char *end = nullptr;
+    errno = 0;
+    const double value = strtod(s, &end);
+    if (errno || end == s || *end || !std::isfinite(value) || value < low || value > high) return false;
+    out = value;
+    return true;
+}
+
+void language_name(unsigned index, char *out, size_t size)
+{
+    const char *p = language_names;
+    for (unsigned i = 0; i < index && *p; ++i) {
+        p = std::strchr(p, '\n');
+        if (!p) break;
+        ++p;
+    }
+    size_t n = 0;
+    while (p && p[n] && p[n] != '\n' && n + 1 < size) {
+        out[n] = p[n];
+        ++n;
+    }
+    out[n] = 0;
+}
+
+const char *time_source_text(TimeSource source)
+{
+    switch (source) {
+    case TimeSource::Manual: return t(Text::TimeManual);
+    case TimeSource::Network: return t(Text::TimeNetwork);
+    case TimeSource::Retained: return t(Text::TimeRetained);
+    case TimeSource::None: break;
+    }
+    return t(Text::NeedClock);
+}
+
+const char *method_name(uint8_t id)
+{
+    if (id == kCalculationMethodCustomAngles) return t(Text::CustomAngles);
+    if (id == kCalculationMethodCustomInterval) return t(Text::CustomInterval);
+    const CalculationMethodDefinition *method = prayer_method_by_id(id);
+    return method ? method->short_name : "";
+}
+
+void media_text(char *out, size_t size)
+{
+    const Text names[] = {Text::SdCard, Text::NoCard, Text::Ready, Text::Playing,
+                          Text::Downloading, Text::Failed, Text::NoSource};
+    const MediaInfo &m = state.media;
+    if (m.total) {
+        snprintf(out, size, "%s\n%s: %llu / %llu MiB", t(names[unsigned(m.state)]), t(Text::Free),
+                 (unsigned long long)(m.free >> 20), (unsigned long long)(m.total >> 20));
+    } else {
+        snprintf(out, size, "%s", t(names[unsigned(m.state)]));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Menu
+// ---------------------------------------------------------------------------
+void open_page(lv_event_t *event)
+{
+    const auto target = static_cast<Page>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    if (page_is_editor(target)) open_editor(target, Page::Menu);
+    else show(target);
+}
+
+void build_menu(lv_obj_t *body)
+{
+    const Preferences &p = state.prefs;
+    char language[40];
+    language_name(p.locale, language, sizeof(language));
+    const char *zone = p.zone == custom_zone ? t(Text::CustomZone) : (p.zone < zone_count ? zones[p.zone].name : "");
+    const Text themes[] = {Text::ThemeAuto, Text::ThemeDark, Text::ThemeLight};
+    char version[48];
+    snprintf(version, sizeof(version), "%s %s", t(Text::Firmware), esp_app_get_description()->version);
+    struct Item {
+        const char *icon;
+        Page target;
+        const char *subtitle;
+    };
+    const Item items[] = {
+        {LV_SYMBOL_KEYBOARD, Page::Language, language},
+        {LV_SYMBOL_GPS, Page::Location, zone},
+        {LV_SYMBOL_LOOP, Page::DateTime, time_source_text(state.time_source)},
+        {LV_SYMBOL_LIST, Page::Prayer, method_name(p.prayer.calculation_method)},
+        {LV_SYMBOL_BARS, Page::Adjustments, nullptr},
+        {LV_SYMBOL_BELL, Page::Alerts, nullptr},
+        {LV_SYMBOL_IMAGE, Page::Display, t(themes[p.theme < 3 ? p.theme : 0])},
+        {LV_SYMBOL_WIFI, Page::Wifi, p.wifi ? t(state.online ? Text::Online : Text::Offline) : nullptr},
+        {LV_SYMBOL_SETTINGS, Page::Device, version},
+    };
+    lv_obj_set_style_pad_row(body, 8, 0);
+    const char *chevron = locale_rtl(draft.prefs.locale) ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT;
+    for (const Item &item : items) {
+        lv_obj_t *entry = list_row(body, item.icon, t(page_title(item.target)), item.subtitle, open_page,
+                                   reinterpret_cast<void *>(intptr_t(item.target)));
+        text(entry, chevron, &style_muted);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Language
+// ---------------------------------------------------------------------------
+void language_selected(lv_event_t *event)
+{
+    draft.prefs.locale = uint8_t(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    show(Page::Language);  // Preview immediately in the selected language.
+}
+
+void build_language(lv_obj_t *body)
+{
+    if (wizard) {
+        text(body, t(Text::Welcome), &style_heading);
+        wrapped_text(body, t(Text::WelcomeHint), &style_muted);
+    }
+    lv_obj_set_style_pad_row(body, 8, 0);
+    for (unsigned i = 0; i < kLocaleCount; ++i) {
+        char name[40];
+        language_name(i, name, sizeof(name));
+        lv_obj_t *item = list_row(body, nullptr, name, nullptr, language_selected, reinterpret_cast<void *>(intptr_t(i)));
+        lv_obj_t *mark = text(item, i == draft.prefs.locale ? LV_SYMBOL_OK : "");
+        lv_obj_set_style_text_color(mark, palette.accent, 0);
+        if (i == draft.prefs.locale) lv_obj_add_style(item, &style_current, LV_PART_MAIN);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Location and time zone
+// ---------------------------------------------------------------------------
+void zone_changed(lv_event_t *)
+{
+    const bool custom = lv_dropdown_get_selected(w.zone) == zone_count + 1;
+    lv_obj_set_hidden(w.rule, !custom);
+}
+
+void suggest_clicked(lv_event_t *)
+{
+    double lat = 0;
+    double lon = 0;
+    int index = -1;
+    if (parse_number(w.lat, -90, 90, lat) && parse_number(w.lon, -180, 180, lon)) index = suggested_zone(lat, lon);
+    if (index >= 0) {
+        lv_dropdown_set_selected(w.zone, unsigned(index) + 1);
+        zone_changed(nullptr);
+    } else {
+        toast(Text::NoSuggestion, true);
+    }
+}
+
+void build_location(lv_obj_t *body)
+{
+    const Preferences &p = draft.prefs;
+    const bool known = p.configured || draft.prefs.prayer.latitude != 0.0 || draft.prefs.prayer.longitude != 0.0;
+    lv_obj_t *box = card(body);
+    char value[24] = "";
+    if (known) snprintf(value, sizeof(value), "%.4f", p.prayer.latitude);
+    w.lat = field(box, t(Text::Latitude), value, 12, true, "52.5200");
+    if (known) snprintf(value, sizeof(value), "%.4f", p.prayer.longitude);
+    w.lon = field(box, t(Text::Longitude), value, 12, true, "13.4050");
+
+    lv_obj_t *zone_box = card(body);
+    text(zone_box, t(Text::Zone), &style_muted);
+    static char options[2048];
+    snprintf(options, sizeof(options), "%s", t(Text::ChooseZone));
+    for (unsigned i = 0; i < zone_count; ++i) {
+        const size_t used = std::strlen(options);
+        snprintf(options + used, sizeof(options) - used, "\n%s", zones[i].name);
+    }
+    const size_t used = std::strlen(options);
+    snprintf(options + used, sizeof(options) - used, "\n%s", t(Text::CustomZone));
+    unsigned selected = 0;
+    if (p.configured || p.zone != 0) selected = p.zone == custom_zone ? zone_count + 1 : p.zone + 1u;
+    w.zone = dropdown(zone_box, options, selected);
+    lv_obj_add_event_cb(w.zone, zone_changed, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_t *suggest = button(zone_box, t(Text::Suggest), suggest_clicked, nullptr, &style_button_secondary);
+    lv_obj_set_width(suggest, lv_pct(100));
+    w.rule = lv_textarea_create(zone_box);
+    lv_textarea_set_one_line(w.rule, true);
+    lv_textarea_set_max_length(w.rule, kZoneRuleCapacity - 1);
+    lv_textarea_set_text(w.rule, p.zone == custom_zone ? p.zone_rule : "");
+    lv_textarea_set_placeholder_text(w.rule, "CET-1CEST,M3.5.0,M10.5.0/3");
+    lv_obj_set_width(w.rule, lv_pct(100));
+    lv_obj_add_style(w.rule, &style_input, LV_PART_MAIN);
+    attach_keyboard(w.rule, false);
+    zone_changed(nullptr);
+}
+
+Text collect_location()
+{
+    Preferences &p = draft.prefs;
+    double lat = 0;
+    double lon = 0;
+    if (!parse_number(w.lat, -90, 90, lat) || !parse_number(w.lon, -180, 180, lon)) return Text::Invalid;
+    const unsigned selected = lv_dropdown_get_selected(w.zone);
+    if (selected == 0) return Text::ChooseZone;
+    if (selected == zone_count + 1) {
+        const char *rule = lv_textarea_get_text(w.rule);
+        if (std::strlen(rule) >= sizeof(p.zone_rule) || !valid_zone_rule(rule, sizeof(p.zone_rule))) {
+            return Text::Invalid;
+        }
+        p.zone = uint8_t(custom_zone);
+        snprintf(p.zone_rule, sizeof(p.zone_rule), "%s", rule);
+    } else {
+        p.zone = uint8_t(selected - 1);
+        std::memset(p.zone_rule, 0, sizeof(p.zone_rule));
+    }
+    p.prayer.latitude = lat;
+    p.prayer.longitude = lon;
+    return Text::Count;
+}
+
+// ---------------------------------------------------------------------------
+// Date and time
+// ---------------------------------------------------------------------------
+void mark_time_dirty(lv_event_t *) { time_dirty = true; }
+
+lv_obj_t *roller(lv_obj_t *parent, const char *options, unsigned selected, int width)
+{
+    lv_obj_t *wheel = lv_roller_create(parent);
+    lv_roller_set_options(wheel, options, LV_ROLLER_MODE_NORMAL);
+    lv_roller_set_visible_row_count(wheel, 3);
+    lv_roller_set_selected(wheel, selected, LV_ANIM_OFF);
+    lv_obj_set_width(wheel, width);
+    lv_obj_add_style(wheel, &style_input, LV_PART_MAIN);
+    lv_obj_set_style_text_font(wheel, &font_heading, LV_PART_SELECTED);
+    lv_obj_add_event_cb(wheel, mark_time_dirty, LV_EVENT_VALUE_CHANGED, nullptr);
+    return wheel;
+}
+
+void build_options(char *out, size_t size, int first, int last, bool two_digits)
+{
+    out[0] = 0;
+    for (int value = first; value <= last; ++value) {
+        const size_t used = std::strlen(out);
+        snprintf(out + used, size - used, two_digits ? "%s%02d" : "%s%d", value == first ? "" : "\n", value);
+    }
+}
+
+void build_datetime(lv_obj_t *body)
+{
+    static char days[100], months[40], years[520], hours[80], minutes[200], periods[32];
+    build_options(days, sizeof(days), 1, 31, false);
+    build_options(months, sizeof(months), 1, 12, true);
+    build_options(years, sizeof(years), kMinimumYear, kMaximumYear, false);
+    build_options(minutes, sizeof(minutes), 0, 59, true);
+    const bool twelve = draft.prefs.twelve_hour;
+    if (twelve) build_options(hours, sizeof(hours), 1, 12, false);
+    else build_options(hours, sizeof(hours), 0, 23, true);
+
+    // Initial values: pending manual entry, current clock, or the build date.
+    PrayerDate date{2026, 1, 1};
+    int hour = 12;
+    int minute = 0;
+    if (draft.manual) {
+        date = draft.manual_date;
+        hour = draft.hour;
+        minute = draft.minute;
+    } else if (state.clock_ok) {
+        date = state.date;
+        hour = state.minute / 60;
+        minute = state.minute % 60;
+    }
+
+    w.time_status = wrapped_text(body, time_source_text(state.time_source), &style_muted);
+    lv_obj_t *date_box = card(body);
+    text(date_box, t(Text::Date), &style_muted);
+    lv_obj_t *date_row = row(date_box, 8);
+    lv_obj_set_flex_align(date_row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_base_dir(date_row, LV_BASE_DIR_LTR, 0);
+    const Locale locale = static_cast<Locale>(draft.prefs.locale);
+    const bool year_first = locale == Locale::English || locale == Locale::ChineseSimplified;
+    if (year_first) w.year = roller(date_row, years, date.year - kMinimumYear, 120);
+    else w.day = roller(date_row, days, date.day - 1u, 96);
+    w.month = roller(date_row, months, date.month - 1u, 96);
+    if (year_first) w.day = roller(date_row, days, date.day - 1u, 96);
+    else w.year = roller(date_row, years, date.year - kMinimumYear, 120);
+
+    lv_obj_t *time_box = card(body);
+    text(time_box, t(Text::Time), &style_muted);
+    lv_obj_t *time_row = row(time_box, 8);
+    lv_obj_set_flex_align(time_row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_base_dir(time_row, LV_BASE_DIR_LTR, 0);
+    const unsigned hour_index = twelve ? unsigned((hour % 12 ? hour % 12 : 12) - 1) : unsigned(hour);
+    w.hour = roller(time_row, hours, hour_index, 96);
+    text(time_row, ":", &style_heading);
+    w.minute = roller(time_row, minutes, unsigned(minute), 96);
+    w.period = nullptr;
+    if (twelve) {
+        snprintf(periods, sizeof(periods), "%s\n%s", t(Text::AM), t(Text::PM));
+        w.period = roller(time_row, periods, hour >= 12 ? 1u : 0u, 96);
+    }
+    time_dirty = false;
+}
+
+Text collect_datetime()
+{
+    // Only set the clock when the user changed it or it is not valid yet.
+    draft.manual = time_dirty || !state.clock_ok;
+    if (!draft.manual) return Text::Count;
+    const int year = kMinimumYear + int(lv_roller_get_selected(w.year));
+    const int month = 1 + int(lv_roller_get_selected(w.month));
+    const int day = 1 + int(lv_roller_get_selected(w.day));
+    int hour = int(lv_roller_get_selected(w.hour));
+    if (w.period) hour = (hour + 1) % 12 + 12 * int(lv_roller_get_selected(w.period));
+    draft.manual_date = {uint16_t(year), uint8_t(month), uint8_t(day)};
+    draft.hour = hour;
+    draft.minute = int(lv_roller_get_selected(w.minute));
+    if (!prayer_date_valid(draft.manual_date)) {
+        draft.manual = false;
+        return Text::ClockError;
+    }
+    return Text::Count;
+}
+
+// ---------------------------------------------------------------------------
+// Prayer calculation
+// ---------------------------------------------------------------------------
+Text collect_prayer();
+
+void method_changed(lv_event_t *)
+{
+    // Rebuild so that only the parameters of the selected method are shown.
+    collect_prayer();
+    show(Page::Prayer);
+}
+
+void build_prayer(lv_obj_t *body)
+{
+    const PrayerSettings &p = draft.prefs.prayer;
+    lv_obj_t *method_box = card(body);
+    text(method_box, t(Text::Method), &style_muted);
+    static char options[512];
+    options[0] = 0;
+    unsigned selected = 0;
+    for (size_t i = 0; i < prayer_method_count(); ++i) {
+        const CalculationMethodDefinition *method = prayer_method_at(i);
+        if (method->id == p.calculation_method) selected = unsigned(i);
+        const size_t used = std::strlen(options);
+        snprintf(options + used, sizeof(options) - used, "%s%s", i ? "\n" : "", method_name(method->id));
+    }
+    w.method = dropdown(method_box, options, selected);
+    lv_obj_add_event_cb(w.method, method_changed, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    section(body, Text::Asr);
+    asr_map[0] = t(Text::Standard);
+    asr_map[1] = t(Text::Hanafi);
+    asr_map[2] = "";
+    w.asr = segmented(body, asr_map, p.asr_school == AsrSchool::Hanafi ? 1 : 0);
+
+    if (p.calculation_method == kCalculationMethodCustomAngles ||
+        p.calculation_method == kCalculationMethodCustomInterval) {
+        section(body, Text::Angles);
+        w.fajr_angle = stepper(body, t(Text::Fajr), p.custom_fajr_angle_tenths, kMinimumTwilightAngleTenths,
+                               kMaximumTwilightAngleTenths, 5, StepKind::Tenths);
+        if (p.calculation_method == kCalculationMethodCustomAngles) {
+            w.isha_angle = stepper(body, t(Text::Isha), p.custom_isha_angle_tenths, kMinimumTwilightAngleTenths,
+                                   kMaximumTwilightAngleTenths, 5, StepKind::Tenths);
+        } else {
+            w.interval = stepper(body, t(Text::Interval), p.custom_isha_interval_minutes, kMinimumIshaIntervalMinutes,
+                                 kMaximumIshaIntervalMinutes, 1, StepKind::Minutes);
+        }
+    }
+
+    lv_obj_t *lat_box = card(body);
+    text(lat_box, t(Text::HighLat), &style_muted);
+    char rules[160];
+    snprintf(rules, sizeof(rules), "%s\n%s\n%s", t(Text::Angle), t(Text::Seventh), t(Text::Half));
+    w.high_lat = dropdown(lat_box, rules, static_cast<unsigned>(p.high_latitude_rule));
+
+    w.qiyam = switch_row(body, t(Text::ShowQiyam), draft.prefs.qiyam);
+}
+
+Text collect_prayer()
+{
+    PrayerSettings &p = draft.prefs.prayer;
+    const CalculationMethodDefinition *method = prayer_method_at(lv_dropdown_get_selected(w.method));
+    if (!method) return Text::Invalid;
+    p.calculation_method = method->id;
+    p.asr_school = segmented_value(w.asr, 2) == 1 ? AsrSchool::Hanafi : AsrSchool::Standard;
+    p.high_latitude_rule = static_cast<HighLatitudeRule>(lv_dropdown_get_selected(w.high_lat));
+    draft.prefs.qiyam = checked(w.qiyam);
+    if (w.fajr_angle) p.custom_fajr_angle_tenths = uint16_t(w.fajr_angle->current);
+    if (w.isha_angle) p.custom_isha_angle_tenths = uint16_t(w.isha_angle->current);
+    if (w.interval) p.custom_isha_interval_minutes = uint16_t(w.interval->current);
+    return Text::Count;
+}
+
+// ---------------------------------------------------------------------------
+// Minute adjustments
+// ---------------------------------------------------------------------------
+void build_adjustments(lv_obj_t *body)
+{
+    lv_obj_set_style_pad_row(body, 8, 0);
+    for (unsigned i = 0; i < kPrayerAdjustmentCount; ++i) {
+        w.offsets[i] = stepper(body, t(kSlotNames[i]), draft.prefs.prayer.adjustments[i], -kMaximumAdjustmentMinutes,
+                               kMaximumAdjustmentMinutes, 1, StepKind::SignedMinutes);
+    }
+}
+
+Text collect_adjustments()
+{
+    for (unsigned i = 0; i < kPrayerAdjustmentCount; ++i) {
+        if (w.offsets[i]) draft.prefs.prayer.adjustments[i] = int8_t(w.offsets[i]->current);
+    }
+    return Text::Count;
+}
+
+// ---------------------------------------------------------------------------
+// Notifications and sound
+// ---------------------------------------------------------------------------
+void media_action(lv_event_t *event)
+{
+    send(static_cast<Request>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event))));
+}
+
+void build_alerts(lv_obj_t *body)
+{
+    section(body, Text::Alerts);
+    for (unsigned i = 0; i < kAlertCount; ++i) {
+        w.alerts[i] = switch_row(body, t(kSlotNames[kAlertSlots[i]]), draft.prefs.alerts & (1u << i));
+    }
+#ifdef NUROS_BOARD_AUDIO
+    section(body, Text::Volume);
+    w.muted = switch_row(body, t(Text::Mute), draft.prefs.muted);
+    w.volume = slider_card(body, Text::Volume, 0, 100, draft.prefs.volume);
+    lv_obj_t *actions = row(body, kGap);
+    lv_obj_t *test = button(actions, t(Text::TestSound), media_action,
+                            reinterpret_cast<void *>(intptr_t(Request::TestSound)), &style_button_secondary);
+    lv_obj_set_flex_grow(test, 1);
+    lv_obj_t *stop = button(actions, t(Text::Stop), media_action, reinterpret_cast<void *>(intptr_t(Request::Stop)),
+                            &style_button_secondary);
+    lv_obj_set_flex_grow(stop, 1);
+    w.stream = switch_row(body, t(Text::Streaming), draft.prefs.streaming);
+    w.download = switch_row(body, t(Text::Downloads), draft.prefs.downloads);
+    if (state.prefs.downloads) {
+        lv_obj_t *download = button(body, t(Text::Download), media_action,
+                                    reinterpret_cast<void *>(intptr_t(Request::Download)), &style_button_secondary);
+        lv_obj_set_width(download, lv_pct(100));
+    }
+    w.media = wrapped_text(body, "", &style_muted);
+    if (CONFIG_NUROS_ADHAN_URL[0] == 0) wrapped_text(body, t(Text::NoSource), &style_muted);
+#endif
+}
+
+Text collect_alerts()
+{
+    uint8_t mask = 0;
+    for (unsigned i = 0; i < kAlertCount; ++i) {
+        if (checked(w.alerts[i])) mask |= uint8_t(1u << i);
+    }
+    draft.prefs.alerts = mask;
+#ifdef NUROS_BOARD_AUDIO
+    draft.prefs.muted = checked(w.muted);
+    draft.prefs.volume = uint8_t(lv_slider_get_value(w.volume));
+    draft.prefs.streaming = checked(w.stream);
+    draft.prefs.downloads = checked(w.download);
+#endif
+    return Text::Count;
+}
+
+// ---------------------------------------------------------------------------
+// Display
+// ---------------------------------------------------------------------------
+Text collect_display();
+
+void theme_changed(lv_event_t *)
+{
+    collect_display();
+    show(Page::Display);  // Preview the theme immediately.
+}
+
+void brightness_changed(lv_event_t *event)
+{
+    draft.prefs.brightness = uint8_t(lv_slider_get_value(lv_event_get_target_obj(event)));
+}
+
+void build_display(lv_obj_t *body)
+{
+    const Preferences &p = draft.prefs;
+    section(body, Text::Appearance);
+    theme_map[0] = t(Text::ThemeAuto);
+    theme_map[1] = t(Text::ThemeDark);
+    theme_map[2] = t(Text::ThemeLight);
+    theme_map[3] = "";
+    w.theme = segmented(body, theme_map, p.theme < 3 ? p.theme : 0);
+    lv_obj_add_event_cb(w.theme, theme_changed, LV_EVENT_VALUE_CHANGED, nullptr);
+    wrapped_text(body, t(Text::ThemeHint), &style_muted);
+
+    w.twelve = switch_row(body, t(Text::Format), p.twelve_hour);
+    w.brightness = slider_card(body, Text::Brightness, kMinimumBrightness, 100, p.brightness);
+    lv_obj_add_event_cb(w.brightness, brightness_changed, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    lv_obj_t *idle_box = card(body);
+    text(idle_box, t(Text::Idle), &style_muted);
+    char options[160];
+    options[0] = 0;
+    unsigned selected = 0;
+    for (int i = 0; i < kIdleChoiceCount; ++i) {
+        const size_t used = std::strlen(options);
+        if (kIdleChoices[i] == 0) snprintf(options + used, sizeof(options) - used, "%s", t(Text::Never));
+        else snprintf(options + used, sizeof(options) - used, "\n%u %s", kIdleChoices[i], t(Text::MinutesShort));
+        if (kIdleChoices[i] <= p.idle_minutes) selected = unsigned(i);
+    }
+    w.idle = dropdown(idle_box, options, selected);
+}
+
+Text collect_display()
+{
+    draft.prefs.theme = uint8_t(segmented_value(w.theme, 3));
+    draft.prefs.twelve_hour = checked(w.twelve);
+    draft.prefs.brightness = uint8_t(lv_slider_get_value(w.brightness));
+    const unsigned idle = lv_dropdown_get_selected(w.idle);
+    draft.prefs.idle_minutes = idle < unsigned(kIdleChoiceCount) ? kIdleChoices[idle] : 0;
+    return Text::Count;
+}
+
+// ---------------------------------------------------------------------------
+// Wi-Fi
+// ---------------------------------------------------------------------------
+void build_wifi(lv_obj_t *body)
+{
+    lv_obj_t *status = card(body);
+    w.network = text(status, "");
+    lv_obj_t *source = wrapped_text(status, time_source_text(state.time_source), &style_muted);
+    (void)source;
+    w.wifi = switch_row(body, t(Text::WifiEnable), draft.prefs.wifi);
+    lv_obj_t *box = card(body);
+    w.ssid = field(box, t(Text::SSID), draft.credentials.ssid, 32, false);
+    w.password = field(box, t(Text::Password), draft.credentials.password, 63, false);
+    lv_textarea_set_password_mode(w.password, true);
+    lv_textarea_set_password_show_time(w.password, 0);
+    wrapped_text(body, t(Text::WifiHint), &style_muted);
+}
+
+Text collect_wifi()
+{
+    const char *ssid = lv_textarea_get_text(w.ssid);
+    const char *password = lv_textarea_get_text(w.password);
+    const bool enabled = checked(w.wifi);
+    if (std::strlen(ssid) > 32 || std::strlen(password) > 63 || (enabled && password[0] && std::strlen(password) < 8)) {
+        return Text::Invalid;
+    }
+    if (enabled && !ssid[0] && !state.online) return Text::WifiError;
+    draft.prefs.wifi = enabled;
+    snprintf(draft.credentials.ssid, sizeof(draft.credentials.ssid), "%s", ssid);
+    snprintf(draft.credentials.password, sizeof(draft.credentials.password), "%s", password);
+    return Text::Count;
+}
+
+// ---------------------------------------------------------------------------
+// Device and factory reset
+// ---------------------------------------------------------------------------
+void open_reset(lv_event_t *) { show(Page::Reset); }
+
+void info_line(lv_obj_t *parent, Text label, const char *value)
+{
+    lv_obj_t *line = row(parent, 8);
+    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    text(line, t(label), &style_muted);
+    text(line, value);
+}
+
+void build_device(lv_obj_t *body)
+{
+    lv_obj_t *about = card(body);
+    info_line(about, Text::Firmware, esp_app_get_description()->version);
+    info_line(about, Text::Profile, NUROS_PROFILE_NAME);
+
+    lv_obj_t *storage = card(body);
+    text(storage, t(Text::SdCard), &style_muted);
+    w.media = wrapped_text(storage, "");
+    lv_obj_t *rescan = button(storage, t(Text::Rescan), media_action,
+                              reinterpret_cast<void *>(intptr_t(Request::Rescan)), &style_button_secondary);
+    lv_obj_set_width(rescan, lv_pct(100));
+
+    lv_obj_t *reset = button(body, t(Text::Reset), open_reset, nullptr, &style_button_danger);
+    lv_obj_set_width(reset, lv_pct(100));
+}
+
+void confirm_reset(lv_event_t *) { send(Request::Reset); }
+void cancel_reset(lv_event_t *) { show(Page::Device); }
+
+void build_reset(lv_obj_t *body)
+{
+    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *icon = text(body, LV_SYMBOL_WARNING, &style_heading);
+    lv_obj_set_style_text_color(icon, palette.danger, 0);
+    lv_obj_t *title = wrapped_text(body, t(Text::Confirm), &style_heading);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *hint = wrapped_text(body, t(Text::ResetHint), &style_muted);
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *actions = row(body, kGap);
+    lv_obj_set_style_pad_top(actions, 12, 0);
+    lv_obj_t *cancel = button(actions, t(Text::Cancel), cancel_reset, nullptr, &style_button_secondary);
+    lv_obj_set_flex_grow(cancel, 1);
+    lv_obj_t *confirm = button(actions, t(Text::Reset), confirm_reset, nullptr, &style_button_danger);
+    lv_obj_set_flex_grow(confirm, 1);
+}
+
+}  // namespace
+
+Text page_title(Page target)
+{
+    switch (target) {
+    case Page::Home: return Text::Prayers;
+    case Page::Menu: return Text::Settings;
+    case Page::Language: return Text::Language;
+    case Page::Location: return Text::Location;
+    case Page::DateTime: return Text::DateTime;
+    case Page::Prayer: return Text::PrayerSettings;
+    case Page::Adjustments: return Text::Offsets;
+    case Page::Alerts: return Text::Audio;
+    case Page::Display: return Text::Display;
+    case Page::Wifi: return Text::Wifi;
+    case Page::Device: return Text::Device;
+    case Page::Reset: return Text::Reset;
+    }
+    return Text::Settings;
+}
+
+bool page_is_editor(Page target)
+{
+    return target != Page::Home && target != Page::Menu && target != Page::Device && target != Page::Reset;
+}
+
+void settings_reset_state()
+{
+    time_dirty = false;
+}
+
+void settings_build(Page target, lv_obj_t *body)
+{
+    w = {};
+    stepper_count = 0;
+    switch (target) {
+    case Page::Menu: build_menu(body); break;
+    case Page::Language: build_language(body); break;
+    case Page::Location: build_location(body); break;
+    case Page::DateTime: build_datetime(body); break;
+    case Page::Prayer: build_prayer(body); break;
+    case Page::Adjustments: build_adjustments(body); break;
+    case Page::Alerts: build_alerts(body); break;
+    case Page::Display: build_display(body); break;
+    case Page::Wifi: build_wifi(body); break;
+    case Page::Device: build_device(body); break;
+    case Page::Reset: build_reset(body); break;
+    case Page::Home: break;
+    }
+    settings_refresh(target);
+}
+
+Text settings_collect(Page target)
+{
+    switch (target) {
+    case Page::Location: return collect_location();
+    case Page::DateTime: return collect_datetime();
+    case Page::Prayer: return collect_prayer();
+    case Page::Adjustments: return collect_adjustments();
+    case Page::Alerts: return collect_alerts();
+    case Page::Display: return collect_display();
+    case Page::Wifi: return collect_wifi();
+    default: return Text::Count;  // Language edits the draft directly.
+    }
+}
+
+void settings_refresh(Page target)
+{
+    char buffer[160];
+    if (w.media && (target == Page::Device || target == Page::Alerts)) {
+        media_text(buffer, sizeof(buffer));
+        set_text(w.media, buffer);
+    }
+    if (target == Page::Wifi && w.network) {
+        set_text(w.network, t(state.online ? Text::Online : Text::Offline));
+    }
+    if (target == Page::DateTime && w.time_status) {
+        set_text(w.time_status, time_source_text(state.time_source));
+    }
+}
+
+}  // namespace nuros::ui

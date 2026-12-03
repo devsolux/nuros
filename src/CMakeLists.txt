@@ -6,7 +6,8 @@ idf_component_register(
          storage/preferences.cpp
          network/station.cpp
          audio/media.cpp
-         ui/screens.cpp ui/strings.cpp ui/nuros_font.c
+         ui/screens.cpp ui/home.cpp ui/settings.cpp ui/theme.cpp ui/strings.cpp
+         ui/nuros_font_20.c ui/nuros_font_28.c ui/nuros_clock_96.c
     INCLUDE_DIRS "." "prayer" "storage"
     REQUIRES esp_app_format esp_system esp_driver_gpio esp_driver_i2c esp_driver_ledc
              esp_driver_i2s esp_driver_spi esp_driver_sdspi esp_lcd esp_timer
