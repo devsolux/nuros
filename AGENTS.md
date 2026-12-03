@@ -41,5 +41,5 @@ These instructions apply to every coding agent and contributor (Codex, Claude Co
 
 ## Verification and authorization
 
-- Do not claim that code builds, passes tests or works on hardware without recorded evidence. State what was and was not verified.
+- Do not claim that code builds, passes tests or works on hardware without recorded evidence. State what was and was not verified. Review UI changes with the host UI preview before testing on the panel. [Development](docs/DEVELOPMENT.md)
 - Run host tests, firmware builds and static checks only when the maintainer authorizes them for the session. Flashing, hardware measurements, release tags, published releases, deploying, eFuse changes and destructive device or storage operations always require explicit authorization. [Release](docs/RELEASE.md) · [Implementation report](docs/IMPLEMENTATION_REPORT.md)

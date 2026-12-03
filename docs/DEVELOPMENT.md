@@ -31,15 +31,15 @@ Direct dependencies are pinned exactly in the component manifest. The resolver l
 | `src/network` | Wi-Fi station and SNTP. |
 | `src/audio` | SD inspection, playback and provisioning. |
 | `src/board` | Pin ownership, display, touch and backlight. |
-| `src/ui` | LVGL shell, prayer widget, translations and formatting. |
+| `src/ui` | LVGL theme, shell, prayer widget, settings pages, translations, formatting and generated fonts. |
 | `test/host` | Host unit tests for the plain C++ modules. |
-| `tools` | Font generation and font coverage check. |
+| `tools` | Font generation, font coverage check and the host UI preview. |
 
 ## Conventions
 
 - Persist only through `src/storage`. A change to `Preferences` requires a new `kPreferencesSchema` value, documented defaults and validation. Older records are rejected and the device returns to first-run setup; there is no migration code.
 - Append to persisted enumerations (calculation method IDs, zone catalog indices, locales); never reorder after a release.
-- Add translations in `src/ui/messages.inc`. Each row must have ten entries; the build enforces this. Run the font coverage check after adding text. [Internationalization](INTERNATIONALIZATION.md)
+- Add translations in `src/ui/messages.inc`. Each row must have ten entries; the build enforces this. Run the font coverage check after adding text and regenerate the fonts when it reports missing glyphs. [Internationalization](INTERNATIONALIZATION.md)
 - Keep generated `.pio`, `managed_components` and `sdkconfig.*` files out of version control.
 
 ## Host tests and checks
@@ -52,6 +52,17 @@ cmake --build build/host-tests
 ctest --test-dir build/host-tests --output-on-failure
 python3 test/documentation_links_test.py
 python3 tools/check_font_coverage.py
+```
+
+## UI preview
+
+The preview renders the real UI sources on the workstation with representative data and writes 480 × 480 PNG files (home in several locales and both themes, every settings page, setup steps and the alert). It reuses the LVGL sources that the first firmware build places in `managed_components` and needs zlib.
+
+```sh
+pio run -e nuros-unknown          # once, fetches LVGL
+cmake -S tools/ui-preview -B build/ui-preview
+cmake --build build/ui-preview
+./build/ui-preview/nuros_ui_preview build/ui-preview
 ```
 
 The manually dispatched CI workflow runs these checks and builds all three firmware environments. Firmware build commands and profile selection are in the installation guide. [Installation](INSTALLATION.md) · [CI workflow](../.github/workflows/ci.yml)

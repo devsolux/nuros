@@ -2,7 +2,17 @@
 
 **PARTIALLY IMPLEMENTED — INDEPENDENT QA PENDING**
 
-All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: no licensed, hosted Adhan recording in the supported format has been selected, and the board's capability variants (amplifier and relay routing, relay driver polarity, memory population) have not been identified on physical hardware. No build, test run, flash or measurement has been performed or recorded for this version.
+All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: no licensed, hosted Adhan recording in the supported format has been selected, and the board's capability variants (amplifier and relay routing, relay driver polarity, memory population) have not been identified on physical hardware.
+
+## Verification record
+
+| Check | Result (2026-12-03, macOS workstation) |
+| --- | --- |
+| Firmware builds | `pio run -e nuros-unknown -e nuros-relay -e nuros-audio` with PlatformIO Core 6.2.0, Espressif32 9.0.0, ESP-IDF 6.1.1: all three succeed without warnings in project sources. Images: 2,166,957 B (UNKNOWN), 2,166,753 B (RELAY), 2,378,989 B (AUDIO); static RAM about 52 KB. |
+| Host unit tests | 26 cases, 0 failures, AddressSanitizer and UBSan enabled (Apple Clang). |
+| Documentation links, font coverage | Pass. |
+| UI preview | All pages, both themes and six locales rendered with `tools/ui-preview`; layout, clipping and right-to-left order reviewed visually. |
+| Flashing, hardware behavior, measurements | Not performed. |
 
 ## Provenance
 
@@ -15,7 +25,7 @@ The prayer calculator, method table and calendar arithmetic derive from InkSalah
 | Version and repository | `version.txt` 1.0.0 as sole version source, fresh changelog, English technical content, vendor-neutral agent instructions, manually dispatched CI. | Exact upstream commit unknown. |
 | Dependencies | PlatformIO Espressif32 9.0.0 (ESP-IDF 6.1.1), LVGL 9.6.0~1, ST7701 2.0.3, panel IO 1.0.1~1, GT911 1.2.2, resolver lock. [Development](DEVELOPMENT.md) | Lock re-resolution and compilation of all profiles. |
 | Architecture | Controller, UI, media and station owners; one-slot queues; atomic-flag callbacks; task watchdog; core dump; hourly diagnostics. [Architecture](ARCHITECTURE.md) | Concurrency review under load; watchdog fault injection. |
-| UI | 480 × 480 LVGL shell, central theme, large clock and countdown, schedule table with next-prayer highlight, settings draft with Save/Discard, idle dimming with wake-tap shield, widget registry. [Widgets](WIDGET_DEVELOPMENT.md) | Rendering, touch accuracy, responsiveness and minimum usable brightness on the panel. |
+| UI | Design system with dark/light/auto themes, home widget (96 px clock, next-prayer card, daily grid), sectioned settings with draft/save editors, setup wizard, alert overlay, toasts, idle dimming and return-to-home, widget registry, host preview. [UI](WIDGET_DEVELOPMENT.md) | Colors, touch accuracy, responsiveness and minimum usable brightness on the physical panel. |
 | Prayer engine | 25 methods, Standard/Hanafi Asr, three high-latitude rules, seven adjustments, Qiyam, tabular Hijri, post-midnight Isha. [Calculation](PRAYER_CALCULATION.md) | Comparison with independent references across methods and latitudes. |
 | Schedule and alerts | Three-day UTC agenda, windows, countdown, 60 s eligibility, monotonic NVS ledger, jump cancellation. | Restart, DST and clock-jump behavior on the device. |
 | Time and setup | Explicit time sources (none, manual, SNTP, retained across warm reset), manual entry with gap/fold rejection, 50-entry zone catalog, conservative offline suggestion, custom POSIX rules, 24-hour default and 12-hour option, setup without Wi-Fi or SD. | No battery-backed RTC on the reference board. libc handling of all catalog rules on the target. |
@@ -24,7 +34,7 @@ The prayer calculator, method table and calendar arithmetic derive from InkSalah
 | Storage and audio | SD mount without formatting, capacity reporting, PCM WAV playback, verified resumable provisioning, consent-based streaming, chime, visual fallback, single media owner. [Audio](AUDIO.md) | **Blocker:** no licensed recording endpoint configured. SD removal, power loss and speaker compatibility untested. |
 | Configuration and security | Versioned validated preference blob, confirmed factory reset with damaged-partition recovery, RAM-only credentials, TLS verification, bounded inputs. [Security](SECURITY.md) | NVS failure handling and consent transitions on the device. Settings are not encrypted at rest. |
 | Resources | Proposed budgets for flash, PSRAM, DMA, stacks, heap and timing. | All values unmeasured. |
-| Tests | Host tests for calculator, dates, timezone rules, manual time, schedule, alerts and localization, with sanitizers; documentation link and font coverage checks. | Not yet executed. Firmware-level and hardware tests do not exist yet. |
+| Tests | Host tests for calculator, dates, timezone rules, manual time, schedule, alerts and localization, with sanitizers; documentation link and font coverage checks; UI preview renderer. | Executed on the workstation (see verification record). Firmware-level and hardware tests do not exist yet. |
 
 ## Decisions made without explicit guidance
 
@@ -35,7 +45,9 @@ The prayer calculator, method table and calendar arithmetic derive from InkSalah
 - **Watchdog.** Task watchdog timeout 10 s with panic, so that a hung UI or controller restarts and keeps a valid clock.
 - **Zone suggestion.** Nearest reference city within 100 km, refused near a different civil rule. Zones with irregular rules (for example, Morocco) are left to custom rules.
 - **Audio format.** Canonical 16 kHz mono 16-bit PCM WAV keeps decoding and buffers bounded. Compressed codecs are not supported.
-- **Large digits.** LVGL's Montserrat 28/48 render the clock and countdown, avoiding a large multilingual font.
+- **Fonts.** A digits-only 96 px Roboto font renders the clock; 20 px and 28 px multilingual subsets cover body text and headings. Line heights are tightened in code because the generated metrics reserve room for rare stacked Arabic marks.
+- **Panel timing.** The manufacturer-verified 16 MHz timing replaces Espressif's 26 MHz board definition to lower PSRAM bandwidth.
+- **Right-to-left numbers.** Times and dates use separate left-to-right labels because LVGL misorders digits and separators in mixed Arabic labels.
 
 ## Assets and sources
 

@@ -11,9 +11,10 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - UTC schedule with POSIX timezone catalog, offline zone suggestion, custom rules, DST handling and manual-time gap/fold rejection.
 - Explicit clock validity: manual entry, SNTP or a warm reset within the same power session. Alerts are suppressed while the clock is invalid.
 - Restart-safe alert deduplication with a monotonic NVS ledger.
-- LVGL interface with home screen, settings, first-run setup, brightness, idle dimming with wake-tap protection and factory reset.
-- Ten UI locales with runtime switching, English fallback, Arabic RTL shaping and an embedded multilingual font subset.
+- Modern LVGL interface for the 480 × 480 panel: design system with dark, light and automatic themes; home screen with 96 px clock, weekday, Hijri date, next-prayer countdown with progress and a daily prayer grid; sectioned settings with draft/save editors, sliders, switches, steppers and date/time wheels; guided first-run setup; full-screen alert with dismiss; toasts; idle dimming with wake-tap protection and automatic return to the home screen.
+- Ten UI locales with runtime switching, English fallback, Arabic RTL layout, localized weekday and Hijri month names, and embedded 20/28 px multilingual and 96 px clock fonts.
 - Optional Wi-Fi station with bounded reconnects and SNTP; RAM-only credentials.
 - AUDIO profile: local PCM WAV playback, verified resumable SD provisioning, consent-based HTTPS streaming and a synthesized chime.
 - Task watchdog supervision, core dumps to flash and periodic heap and stack diagnostics.
-- Host unit tests for calculation, civil time, scheduling and localization.
+- Manufacturer-verified 16 MHz panel timing and GT911 touch detection at either I²C address.
+- Host unit tests for calculation, civil time, scheduling and localization, and a host UI preview renderer.
