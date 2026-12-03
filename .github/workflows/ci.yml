@@ -12,6 +12,7 @@ jobs:
       - run: ctest --test-dir build/host-tests --output-on-failure
       - run: python3 test/documentation_links_test.py
       - run: python3 tools/check_font_coverage.py
+      - run: python3 tools/generate_adhan_catalog.py --check
 
   firmware:
     runs-on: ubuntu-24.04

@@ -21,12 +21,14 @@ add_executable(nuros_host_tests
     host/test_schedule.cpp
     host/test_strings.cpp
     host/test_sd_policy.cpp
+    host/test_adhan_catalog.cpp
     ${NUROS_SRC}/prayer/prayer_settings.cpp
     ${NUROS_SRC}/prayer/prayer_calculator.cpp
     ${NUROS_SRC}/prayer/prayer_time.cpp
     ${NUROS_SRC}/app/clock.cpp
     ${NUROS_SRC}/app/schedule.cpp
     ${NUROS_SRC}/storage/sd_policy.cpp
+    ${NUROS_SRC}/audio/adhan_catalog.cpp
     ${NUROS_SRC}/ui/strings.cpp)
 
 target_include_directories(nuros_host_tests PRIVATE ${NUROS_SRC} ${NUROS_SRC}/prayer)

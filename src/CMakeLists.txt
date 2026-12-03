@@ -5,7 +5,7 @@ idf_component_register(
          app/clock.cpp app/schedule.cpp app/controller.cpp
          storage/preferences.cpp storage/sd_policy.cpp storage/sd_card.cpp
          network/station.cpp
-         audio/media.cpp
+         audio/adhan_catalog.cpp audio/media.cpp
          ui/screens.cpp ui/home.cpp ui/settings.cpp ui/theme.cpp ui/strings.cpp
          ui/nuros_font_20.c ui/nuros_font_28.c ui/nuros_clock_96.c
     INCLUDE_DIRS "." "prayer" "storage"
