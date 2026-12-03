@@ -17,6 +17,8 @@ constexpr uint32_t kPreferencesSchema = 1;
 constexpr uint8_t kMinimumBrightness = 10;
 constexpr uint8_t kMaximumIdleMinutes = 60;
 
+enum class Theme : uint8_t { Auto, Dark, Light, Count };
+
 // Stored as a single NVS blob. A different schema or size is rejected and the
 // device returns to first-run setup; there is no migration of older layouts.
 struct Preferences {
@@ -36,6 +38,7 @@ struct Preferences {
     uint8_t alerts = kAllAlerts;  // Bit per obligatory prayer
     uint8_t streaming = 0;        // Consent for online playback
     uint8_t downloads = 0;        // Consent for SD provisioning
+    uint8_t theme = 0;            // Theme: Auto (dark from Maghrib to sunrise), Dark, Light
 };
 static_assert(std::is_trivially_copyable<Preferences>::value, "stored as a blob");
 

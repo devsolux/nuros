@@ -13,6 +13,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "mbedtls/platform_util.h"
+#include "nvs.h"
 #include "schedule.h"
 
 namespace nuros {
@@ -65,6 +66,7 @@ void restore_time_source()
 
 Result apply(Command &cmd)
 {
+    const bool wifi_requested = cmd.prefs.wifi != state.prefs.wifi || cmd.credentials.ssid[0] != 0;
     if (!preferences_valid(cmd.prefs) || !activate_zone(cmd.prefs.zone, cmd.prefs.zone_rule)) {
         activate_zone(state.prefs.zone, state.prefs.zone_rule);
         return Result::Invalid;
@@ -88,7 +90,8 @@ Result apply(Command &cmd)
         if (settimeofday(&value, nullptr) != 0) return Result::Clock;
         mark_time(TimeSource::Manual);
     }
-    if (station_apply(state.prefs.wifi, cmd.credentials) != ESP_OK) return Result::Wifi;
+    // Saving an unrelated page must not restart or re-validate the station.
+    if (wifi_requested && station_apply(state.prefs.wifi, cmd.credentials) != ESP_OK) return Result::Wifi;
     return Result::Ok;
 }
 
@@ -108,6 +111,7 @@ void dispatch(Command &cmd)
     case Request::Rescan: media_rescan(); break;
     case Request::Download: media_download(); break;
     case Request::Stop: media_stop(); break;
+    case Request::TestSound: media_alert(); break;
     }
     ++state.completed;
 }
@@ -154,6 +158,8 @@ void tick()
     state.schedule_ok = false;
     state.alert = -1;
     state.next_slot = -1;
+    state.next_minute = -1;
+    state.progress = 0;
     state.window = -1;
     state.qiyam_active = false;
     if (!state.clock_ok) {
@@ -172,6 +178,15 @@ void tick()
     const Boundary next = next_prayer(agenda, now);
     state.next_slot = next.slot;
     state.remaining = next.slot >= 0 ? int64_t(next.at - now) : 0;
+    if (next.slot >= 0) {
+        tm next_local{};
+        localtime_r(&next.at, &next_local);
+        state.next_minute = next_local.tm_hour * 60 + next_local.tm_min;
+        const Boundary previous = previous_boundary(agenda, now);
+        if (previous.slot >= 0 && next.at > previous.at) {
+            state.progress = int((int64_t(now - previous.at) * 1000) / int64_t(next.at - previous.at));
+        }
+    }
     state.window = current_window(agenda, now);
     constexpr int isha = static_cast<int>(PrayerTimeSlot::Isha);
     constexpr int qiyam = static_cast<int>(PrayerTimeSlot::Qiyam);

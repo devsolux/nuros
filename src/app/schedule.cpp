@@ -53,21 +53,22 @@ Boundary next_prayer(const Agenda &agenda, time_t now)
     return {};
 }
 
-int current_window(const Agenda &agenda, time_t now)
+Boundary previous_boundary(const Agenda &agenda, time_t now)
 {
-    if (!agenda.today.available) return -1;
-    // The latest boundary at or before now, across yesterday and today.
-    int slot = -1;
-    time_t latest = 0;
+    Boundary latest{};
     for (const Events *day : {&agenda.yesterday, &agenda.today}) {
         if (!day->available) continue;
         for (int i = 0; i <= static_cast<int>(PrayerTimeSlot::Isha); ++i) {
-            if (day->at[i] <= now && (slot < 0 || day->at[i] >= latest)) {
-                slot = i;
-                latest = day->at[i];
-            }
+            if (day->at[i] <= now && (latest.slot < 0 || day->at[i] >= latest.at)) latest = {day->at[i], i};
         }
     }
+    return latest;
+}
+
+int current_window(const Agenda &agenda, time_t now)
+{
+    if (!agenda.today.available) return -1;
+    const int slot = previous_boundary(agenda, now).slot;
     return slot == static_cast<int>(PrayerTimeSlot::Sunrise) ? -1 : slot;
 }
 

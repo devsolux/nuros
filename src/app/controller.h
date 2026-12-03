@@ -12,7 +12,7 @@
 
 namespace nuros {
 
-enum class Request : uint8_t { Save, Reset, Rescan, Download, Stop };
+enum class Request : uint8_t { Save, Reset, Rescan, Download, Stop, TestSound };
 
 struct Command {
     Request request = Request::Save;
@@ -40,6 +40,8 @@ struct Snapshot {
     int minute{};                  // Local minute of day
     int next_slot = -1, window = -1, alert = -1;
     int64_t remaining{};           // Seconds until next_slot
+    int next_minute = -1;          // Local minute of day of the next boundary
+    int progress = 0;              // Elapsed share of the current period, 0-1000
     uint16_t times[kPrayerTimeSlotCount]{};  // Local minute of day per slot
     TimeSource time_source = TimeSource::None;
     bool clock_ok{}, schedule_ok{}, online{}, qiyam_active{}, storage_error{};

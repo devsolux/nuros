@@ -43,6 +43,10 @@ struct DueAlert {
 // because a high-latitude Isha can fall after midnight.
 Boundary next_prayer(const Agenda &agenda, time_t now);
 
+// The latest boundary (Fajr through Isha, including Sunrise) at or before now,
+// across yesterday and today.
+Boundary previous_boundary(const Agenda &agenda, time_t now);
+
 // The slot whose window contains now (Isha continues until Fajr), or -1
 // between Sunrise and Dhuhr, before the first known boundary or when today's
 // schedule is unavailable.
