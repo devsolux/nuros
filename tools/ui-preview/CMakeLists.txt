@@ -31,7 +31,7 @@ set(PREVIEW_SOURCES
     main.cpp
     ${SRC}/ui/screens.cpp ${SRC}/ui/home.cpp ${SRC}/ui/settings.cpp ${SRC}/ui/theme.cpp ${SRC}/ui/strings.cpp
     ${SRC}/ui/nuros_font_20.c ${SRC}/ui/nuros_font_28.c ${SRC}/ui/nuros_clock_96.c
-    ${SRC}/app/clock.cpp ${SRC}/app/schedule.cpp ${SRC}/storage/sd_policy.cpp ${SRC}/audio/adhan_catalog.cpp
+    ${SRC}/app/clock.cpp ${SRC}/app/place.cpp ${SRC}/app/schedule.cpp ${SRC}/storage/sd_policy.cpp ${SRC}/audio/adhan_catalog.cpp
     ${SRC}/prayer/prayer_settings.cpp ${SRC}/prayer/prayer_calculator.cpp ${SRC}/prayer/prayer_time.cpp)
 
 # Default (UNKNOWN) profile: every page. The AUDIO build adds the sound and

@@ -8,9 +8,11 @@ NurOS is a single ESP-IDF application running on the SDK's FreeRTOS kernel. The 
 | Main/UI task | `src/main.cpp`, `src/ui` | Latest snapshot, LVGL events | Sole LVGL caller. Theme, shell, home widget, settings drafts, setup wizard, keyboard, toasts, alert overlay, brightness and idle dimming. [UI](WIDGET_DEVELOPMENT.md) |
 | Controller task | `src/app/controller.cpp` | One-slot command queue, system clock, NVS | Validate and persist settings, own clock validity, compute the schedule, dispatch alerts, publish snapshots. |
 | Prayer engine | `src/prayer` | Coordinates, method, date, UTC offset | Deterministic astronomical calculation. No SDK dependencies. |
-| Clock and schedule | `src/app/clock.*`, `src/app/schedule.*` | POSIX TZ rule, UTC instants | Zone catalog, manual-time conversion, three-day UTC agenda, windows, alert eligibility. No SDK dependencies. |
+| Clock and schedule | `src/app/clock.*`, `src/app/schedule.*`, `src/app/zones.inc` | IANA zone name or custom POSIX rule, UTC instants | Generated IANA zone catalog with search and nearest-city lookup, manual-time conversion, three-day UTC agenda, windows, alert eligibility. No SDK dependencies. |
+| Place resolution | `src/app/place.*` | Reply of a location service | Bounded JSON field access, position checks and the choice of a catalog zone with UTC as the fallback. No SDK dependencies. |
 | Preferences | `src/storage` | Validated values | NVS schema, validation, factory reset and alert ledger. Called only by the controller. |
-| Station | `src/network` | Session credentials, ESP-IDF events | Station mode, bounded reconnects, SNTP. Callbacks publish atomic flags only. |
+| Station | `src/network/station.*` | Credentials from the UI or encrypted NVS, ESP-IDF events | Radio on/off, asynchronous scans, joins with bounded attempts, reconnect backoff, SNTP and internet reachability. Called only by the controller; callbacks publish atomic flags only. [Wi-Fi](#wi-fi) |
+| Location lookup | `src/network/locate.*` | Controller request while online | One-shot worker task for the IP geolocation request; publishes the result through atomics. Started only by the controller. [Location detection](SECURITY.md#location-detection) |
 | Storage manager | `src/storage/sd_card.*`, `src/storage/sd_policy.*` | Card-detect interrupt, rescan and probe requests | Sole owner of the microSD volume lifecycle on all profiles: debounce, mount, unmount, interface reset, leases, capacity and `NUROS_STORAGE_EVENT`. Never writes files; formats an unreadable card only on a confirmed user request. [Storage](STORAGE.md) |
 | Media task (AUDIO) | `src/audio` | One-slot job queue, embedded recording catalog | SD files under storage leases, HTTPS client, MP3 decoder and I²S output; prayer playback, one-time previews, verified card copies of the selected Adhan and Fajr Adhan with timed retries, streaming and cancellation. [Audio](AUDIO.md) |
 
@@ -23,6 +25,20 @@ NurOS is a single ESP-IDF application running on the SDK's FreeRTOS kernel. The 
 - The controller and UI tasks are subscribed to the task watchdog (10 s, panic and restart on expiry). The media and storage tasks perform bounded I/O and are not subscribed.
 - Without a working display, the controller still runs; SD access stays disabled because the panel command bus shares the SD lines and never hands them over.
 - Every SD file access holds a storage lease. On removal the manager closes a gate in the FatFs disk driver, so I/O fails fast with `EIO`, then unmounts once leases drain. Storage transitions are posted on the default event loop; the UI reads them through the snapshot. [Storage](STORAGE.md)
+
+## Wi-Fi
+
+The controller task owns the station. The UI sends `WifiEnable`, `WifiScan`, `WifiConnect`, `WifiForget` and `Locate` requests and reads the result from the snapshot (`WifiInfo`, `LocateInfo`); no Wi-Fi call happens on the UI task, and the snapshot never carries a password.
+
+| Aspect | Behavior |
+| --- | --- |
+| Consent | `Preferences::wifi`, changed only by Wi-Fi requests. Off: the radio is stopped and the device works offline. During first-run setup the radio may scan before the user decides; skipping the step or finishing setup without a network stops it. |
+| Scanning | Asynchronous (`esp_wifi_scan_start` without blocking, results on `WIFI_EVENT_SCAN_DONE`). At most 20 records are read; hidden, duplicate and unsupported networks (enterprise, WEP, channels above 14) are dropped, and the 12 strongest are kept. The open Wi-Fi page rescans every 20 s. The driver refuses a scan while the station is connecting, so a requested scan waits until the station is associated or idle; one that cannot start within 15 s is dropped, and the next periodic request asks again. Only a successful scan replaces the list. |
+| Joining | WPA2 as the minimum for a secured network, PMF capable, WPA3 SAE with both PWE methods. A new join first disconnects and waits for the event (at most 2 s), then applies the configuration. It gives up after three attempts or 30 s, or after two consecutive authentication failures, which are reported as a wrong password. Each attempt ends after 20 s without an outcome, for example when no DHCP lease arrives. A failed join returns to the network that was in use before. The UI learns the outcome from a join counter in the snapshot. |
+| Reconnecting | After a lost link, and for the saved network after a restart, the station retries after 1, 2, 4, 8, 16, 32 and 60 s, then every 5 minutes, until the user forgets the network or turns Wi-Fi off. Repeated authentication failures are shown as a wrong password but do not stop these retries, because a rebooting router can cause them too. |
+| Internet | After an address is obtained, SNTP starts (or restarts). Its first answer marks the internet as available and sets the clock; without an answer within 60 s the page shows that the network has no internet, until an answer arrives. A network that blocks NTP is therefore shown without internet. |
+| Credentials | Persisted only after a successful join and only with NVS encryption. [Credentials](SECURITY.md#credentials) |
+| Feedback | `WifiState` (off, idle, connecting, connected), `WifiError` (wrong password, not found, no address, failed) and `Reach` (checking, online, offline) map to translated messages; the list shows signal bars and whether a network is secured. |
 
 ## Clock authority
 

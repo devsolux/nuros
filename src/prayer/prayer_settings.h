@@ -67,6 +67,16 @@ struct PrayerSettings {
     uint16_t custom_isha_interval_minutes = 90U;
 };
 
+struct RegionalConvention {
+    uint8_t method = kDefaultCalculationMethod;
+    AsrSchool asr = AsrSchool::Standard;
+};
+
+// Calculation method and Asr school customary in a country (ISO 3166-1
+// alpha-2, case-insensitive), or Muslim World League with the standard Asr for
+// an unknown or empty code. The user can change both in the settings.
+RegionalConvention prayer_convention_for_country(const char *country);
+
 bool prayer_settings_valid(const PrayerSettings &settings);
 size_t prayer_method_count();
 const CalculationMethodDefinition *prayer_method_at(size_t index);

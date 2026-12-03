@@ -11,7 +11,7 @@ These instructions apply to every coding agent and contributor (Codex, Claude Co
 ## Architecture and ownership
 
 - Reuse SDK and LVGL facilities before writing infrastructure. Keep one owner per responsibility: the controller task owns preferences, clock validity, the schedule and alerts; the main task is the only LVGL caller; the media task owns SD files, HTTPS media and I²S. [Architecture](docs/ARCHITECTURE.md)
-- Keep prayer calculation, civil time and scheduling independent of Wi-Fi, display, storage and audio. Platform-independent code lives in `src/prayer`, `src/app/clock.*`, `src/app/schedule.*` and `src/ui/strings.*` and is covered by host tests.
+- Keep prayer calculation, civil time and scheduling independent of Wi-Fi, display, storage and audio. Platform-independent code lives in `src/prayer`, `src/app/clock.*`, `src/app/place.*`, `src/app/schedule.*` and `src/ui/strings.*` and is covered by host tests.
 - Every buffer, queue, retry policy and download needs an explicit bound. Do not block UI, timer or event callbacks on network, storage or audio. Do not add per-widget tasks, duplicate schedulers or event buses. [Widgets](docs/WIDGET_DEVELOPMENT.md)
 
 ## Hardware safety

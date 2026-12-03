@@ -67,7 +67,7 @@ void restore_time_source()
 
 Result apply(Command &cmd)
 {
-    const bool wifi_requested = cmd.prefs.wifi != state.prefs.wifi || cmd.credentials.ssid[0] != 0;
+    cmd.prefs.wifi = state.prefs.wifi;  // Changed only through the Wi-Fi requests
     if (!preferences_valid(cmd.prefs) || !activate_zone(cmd.prefs.zone, cmd.prefs.zone_rule)) {
         activate_zone(state.prefs.zone, state.prefs.zone_rule);
         return Result::Invalid;
@@ -91,9 +91,57 @@ Result apply(Command &cmd)
         if (settimeofday(&value, nullptr) != 0) return Result::Clock;
         mark_time(TimeSource::Manual);
     }
-    // Saving an unrelated page must not restart or re-validate the station.
-    if (wifi_requested && station_apply(state.prefs.wifi, cmd.credentials) != ESP_OK) return Result::Wifi;
+    // Setup may scan without consent; finishing it without Wi-Fi stops the radio.
+    if (!state.prefs.wifi) station_enable(false);
     return Result::Ok;
+}
+
+// Persists the Wi-Fi consent. The radio and this session follow it even if
+// NVS fails, so a later Save does not undo the user's choice.
+Result set_wifi_consent(bool on)
+{
+    if (state.prefs.wifi == uint8_t(on)) return Result::Ok;
+    Preferences next = state.prefs;
+    next.wifi = on;
+    const bool saved = save_preferences(next) == ESP_OK;
+    state.prefs = next;
+    if (saved) return Result::Ok;
+    state.storage_error = true;
+    return Result::Storage;
+}
+
+// Turns the radio on and reconnects to the saved network, if any.
+esp_err_t start_station()
+{
+    Credentials saved{};
+    const bool known = load_credentials(saved) == ESP_OK;
+    state.wifi_saved = known;
+    const esp_err_t err = station_enable(true, known ? &saved : nullptr);
+    mbedtls_platform_zeroize(&saved, sizeof(saved));
+    return err;
+}
+
+Result wifi_request(Command &cmd)
+{
+    switch (cmd.request) {
+    case Request::WifiEnable: {
+        const Result result = set_wifi_consent(cmd.on);
+        if (!cmd.on) station_enable(false);
+        else if (start_station() != ESP_OK) return Result::Wifi;
+        return result;
+    }
+    case Request::WifiConnect: {
+        if (!cmd.credentials.ssid[0]) return Result::Invalid;
+        const Result result = set_wifi_consent(true);
+        if (station_enable(true) != ESP_OK || station_connect(cmd.credentials) != ESP_OK) return Result::Wifi;
+        return result;
+    }
+    case Request::WifiForget:
+        station_forget();
+        state.wifi_saved = false;
+        return erase_credentials() == ESP_OK ? Result::Ok : Result::Storage;
+    default: return Result::Invalid;
+    }
 }
 
 void dispatch(Command &cmd)
@@ -107,6 +155,17 @@ void dispatch(Command &cmd)
     }
     if (cmd.request == Request::StopPreview) {
         media_stop_preview();
+        return;
+    }
+    if (cmd.request == Request::WifiScan) {
+        // During first-run setup the list is shown before the user decides.
+        if (state.prefs.wifi || !state.prefs.configured) {
+            if (station_enable(true) == ESP_OK) station_scan();
+        }
+        return;
+    }
+    if (cmd.request == Request::Locate) {
+        if (state.online) locate_start();
         return;
     }
     state.result = Result::Ok;
@@ -128,8 +187,13 @@ void dispatch(Command &cmd)
         // Destructive: only for the card the user confirmed (token and CID).
         if (!storage_format(cmd.storage_token)) state.result = Result::Invalid;
         break;
+    case Request::WifiEnable:
+    case Request::WifiConnect:
+    case Request::WifiForget: state.result = wifi_request(cmd); break;
     case Request::Preview:
-    case Request::StopPreview: break;  // Handled above
+    case Request::StopPreview:
+    case Request::WifiScan:
+    case Request::Locate: break;  // Handled above
     }
     ++state.completed;
 }
@@ -253,6 +317,8 @@ void run(void *parameter)
     }
     activate_zone(state.prefs.zone, state.prefs.zone_rule);
     media_configure(state.prefs);
+    state.wifi_persistent = credentials_persistent();
+    if (state.prefs.wifi && start_station() != ESP_OK) ESP_LOGE(kTag, "Wi-Fi start failed");
     // Publish before SD access so that first-run controls appear immediately.
     // The storage manager mounts in the background and never writes to the
     // card on its own; preferences stay in NVS.
@@ -274,8 +340,20 @@ void run(void *parameter)
         }
         station_poll();
         if (station_take_time_sync()) mark_time(TimeSource::Network);
+        Credentials joined{};
+        if (station_take_joined(joined)) {
+            // Remember the network only where NVS is encrypted (docs/SECURITY.md#credentials).
+            const esp_err_t err = save_credentials(joined);
+            state.wifi_saved = err == ESP_OK;
+            if (err != ESP_OK && err != ESP_ERR_NOT_SUPPORTED) {
+                ESP_LOGE(kTag, "Wi-Fi credentials not saved: %s", esp_err_to_name(err));
+            }
+            mbedtls_platform_zeroize(&joined, sizeof(joined));
+        }
         tick();
         state.online = station_online();
+        station_info(state.wifi);
+        locate_info(state.locate);
         // Offline first: look for the selected recordings on every mounted card
         // (including one swapped while running) and download them when the
         // user consented, the station is online and the clock is valid for

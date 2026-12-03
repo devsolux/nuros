@@ -12,11 +12,11 @@ NurOS (from the Turkish *nur*, “light”) is an offline-first prayer clock for
 
 - Local astronomical prayer times: 23 established calculation methods plus custom angles and custom interval, Standard or Hanafi Asr, three high-latitude rules, per-prayer minute adjustments and Qiyam (last third of the night). [Calculation rules](docs/PRAYER_CALCULATION.md)
 - Modern 480 × 480 touch interface: large clock, weekday, Gregorian and Hijri date, next-prayer card with countdown and progress, and a daily grid highlighting the current and next prayer. Dark, light and automatic (dark from Maghrib to sunrise) themes. [UI design](docs/WIDGET_DEVELOPMENT.md)
-- Guided first-run setup without Wi-Fi or SD card: language, coordinates and timezone (with offline suggestion), date and time wheels, prayer calculation.
-- UTC-based scheduling with POSIX timezone rules, automatic DST, half- and quarter-hour offsets, and rejection of nonexistent or ambiguous manual times.
+- Three-step first-run setup: language, Wi-Fi, then a summary. With Wi-Fi the device detects its position, city and time zone, synchronizes the clock and proposes the calculation method customary in the country. Without Wi-Fi, search the time zone (UTC as the fallback) and enter the coordinates and the time by hand. No SD card is needed.
+- UTC-based scheduling with all 417 geographic IANA time zones, automatic DST, half- and quarter-hour offsets, and rejection of nonexistent or ambiguous manual times.
 - 24-hour clock by default, 12-hour AM/PM on request. Ten built-in UI languages: English, German, French, Italian, Dutch, Spanish, Turkish, Arabic (RTL), Indonesian and Simplified Chinese. [Languages](docs/INTERNATIONALIZATION.md)
 - Full-screen prayer alerts with restart-safe deduplication; brightness slider with live preview and idle dimming.
-- Optional Wi-Fi for SNTP time synchronization. Credentials stay in RAM only.
+- Optional Wi-Fi with network scanning, signal strength, hidden networks, automatic reconnection and an internet indicator. Prayer times keep working offline. The password is stored only in builds with NVS encryption; otherwise it lasts until the next restart. [Security](docs/SECURITY.md#credentials)
 - On identified audio hardware: choose one of 231 Adhan recordings by region, with title and size in MiB, and a separate Fajr Adhan; Mishary Rashid Alafasy's general and Fajr recordings are preselected. The recordings are downloaded to microSD and verified so it plays offline, or streamed from GitHub when there is no card. Tapping a recording plays it once so you can compare. Your own `adhan.mp3` or `adhan.wav` (and `adhan-fajr.*` at Fajr) takes precedence, and a built-in chime is the fallback. Nothing is fetched until you turn on Wi-Fi; downloads and streaming each have their own switch. [Audio and storage](docs/AUDIO.md)
 
 ## Getting started

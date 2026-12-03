@@ -15,7 +15,6 @@ Snapshot state{};
 Command draft{};
 Page page = Page::Home;
 bool wizard;
-int wizard_step;
 
 namespace {
 
@@ -28,11 +27,16 @@ constexpr int kSunrise = static_cast<int>(PrayerTimeSlot::Sunrise);
 constexpr int kMaghrib = static_cast<int>(PrayerTimeSlot::Maghrib);
 
 lv_obj_t *screen, *keyboard, *toast_label, *wake_shield, *overlay, *storage_dialog;
+// A text area that asked for the keyboard while its page was being built,
+// before the keyboard existed; it is focused once the page is complete.
+lv_obj_t *autofocus;
+bool autofocus_numeric;
 lv_timer_t *toast_timer;
 bool initialized, pending;
-// Latest fire-and-forget media request that still has to reach the controller.
-Command media_command{};
-bool media_owed;
+// Latest fire-and-forget requests that still have to reach the controller.
+Command media_command{}, posted_command{};
+bool media_owed, posted_owed;
+bool summary_seen;  // Setup reached the summary; the zone search returns there
 unsigned sent_at;
 Request sent_request = Request::Save;
 Page return_page = Page::Menu;
@@ -94,6 +98,13 @@ void fresh_draft()
     settings_reset_state();
 }
 
+// Overwrites a secret so that the compiler cannot drop the stores.
+void wipe(void *data, size_t size)
+{
+    volatile auto *bytes = static_cast<volatile unsigned char *>(data);
+    while (size--) *bytes++ = 0;
+}
+
 void complete_command()
 {
     pending = false;
@@ -124,8 +135,25 @@ void complete_command()
             toast(Text::FormatFailed, true);
             if (page == Page::Format) show(Page::Device);
         }
+    } else if (state.result == Result::Wifi) {
+        toast(Text::WifiError, true);
+    } else if (state.result == Result::Storage) {
+        toast(Text::StorageError, true);
     } else if (state.result != Result::Ok) {
         toast(Text::Failed, true);
+    }
+}
+
+// Previous setup page for the back actions.
+Page wizard_previous(Page current)
+{
+    switch (current) {
+    case Page::Language:
+    case Page::Wifi: return Page::Language;
+    case Page::WifiJoin:
+    case Page::Summary: return Page::Wifi;
+    case Page::Zone: return summary_seen ? Page::Summary : Page::Wifi;
+    default: return Page::Summary;  // Location, DateTime and Prayer
     }
 }
 
@@ -136,10 +164,9 @@ void back_clicked(lv_event_t *)
 {
     if (pending) return;
     if (wizard) {
-        if (wizard_step == 0) return;
+        if (page == Page::Language) return;
         settings_collect(page);  // Keep valid edits; invalid values are simply not copied.
-        --wizard_step;
-        show(kWizardSteps[wizard_step]);
+        show(wizard_previous(page));
     } else if (page == Page::Menu) {
         go_home();
     } else if (page == Page::Reset || page == Page::Format) {
@@ -147,6 +174,10 @@ void back_clicked(lv_event_t *)
         show(Page::Device);
     } else if (page == Page::Adhan) {
         show(Page::Alerts);  // Keep the draft with the choice; Save commits it.
+    } else if (page == Page::Zone) {
+        show(Page::Location);  // Same for the time zone
+    } else if (page == Page::WifiJoin) {
+        show(Page::Wifi);
     } else if (page_is_editor(page) && return_page == Page::Home) {
         go_home();
     } else {
@@ -166,6 +197,8 @@ void save_clicked(lv_event_t *)
     send(Request::Save);
 }
 
+bool wifi_connected() { return state.wifi.state == WifiState::Connected; }
+
 void wizard_next(lv_event_t *)
 {
     if (pending) return;
@@ -174,9 +207,24 @@ void wizard_next(lv_event_t *)
         toast(error, true);
         return;
     }
-    if (wizard_step + 1 < kWizardStepCount) {
-        ++wizard_step;
-        show(kWizardSteps[wizard_step]);
+    switch (page) {
+    case Page::Language: show(Page::Wifi); return;
+    case Page::Wifi:
+        if (wifi_connected()) {
+            show(Page::Summary);
+            return;
+        }
+        // Skipped: the radio stops (and the consent is withdrawn if given), and
+        // setup continues offline with the time zone (UTC until chosen).
+        send(Request::WifiEnable, 0, false);
+        show(Page::Zone);
+        return;
+    case Page::Summary: break;
+    default: show(Page::Summary); return;
+    }
+    const Text missing = settings_wizard_missing();
+    if (missing != Text::Count) {
+        toast(missing, true);
         return;
     }
     draft.prefs.configured = 1;
@@ -192,14 +240,7 @@ void close_keyboard(lv_event_t *)
 
 void open_keyboard(lv_event_t *event)
 {
-    if (!keyboard) return;
-    lv_obj_t *field = lv_event_get_target_obj(event);
-    const bool numeric = lv_event_get_user_data(event) != nullptr;
-    lv_keyboard_set_mode(keyboard, numeric ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
-    lv_keyboard_set_textarea(keyboard, field);
-    lv_obj_set_hidden(keyboard, false);
-    lv_obj_update_layout(screen);
-    lv_obj_scroll_to_view_recursive(field, LV_ANIM_OFF);
+    show_keyboard(lv_event_get_target_obj(event), lv_event_get_user_data(event) != nullptr);
 }
 
 lv_obj_t *build_header(lv_obj_t *parent)
@@ -214,7 +255,7 @@ lv_obj_t *build_header(lv_obj_t *parent)
     lv_obj_set_clickable(header, false);
 
     const bool rtl = locale_rtl(draft.prefs.locale);
-    if (!(wizard && wizard_step == 0)) {
+    if (!(wizard && page == Page::Language)) {
         icon_button(header, rtl ? LV_SYMBOL_RIGHT : LV_SYMBOL_LEFT, back_clicked);
     } else {
         lv_obj_set_style_pad_left(header, kPad, 0);
@@ -225,7 +266,7 @@ lv_obj_t *build_header(lv_obj_t *parent)
     lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
     if (wizard) {
         char step[16];
-        snprintf(step, sizeof(step), "%d / %d", wizard_step + 1, kWizardStepCount);
+        snprintf(step, sizeof(step), "%d / %d", wizard_step(page), kWizardStepCount);
         lv_obj_t *counter = text(header, step, &style_muted);
         lv_obj_set_style_text_font(counter, &font_body, 0);
         lv_obj_set_style_pad_right(counter, kPad, 0);
@@ -241,15 +282,23 @@ lv_obj_t *build_header(lv_obj_t *parent)
 
 void build_wizard_footer(lv_obj_t *parent)
 {
+    if (page == Page::WifiJoin) return;  // The page has its own Connect action
     lv_obj_t *footer = row(parent, kGap);
     lv_obj_set_style_pad_hor(footer, kPad, 0);
     lv_obj_set_style_pad_ver(footer, 10, 0);
-    if (wizard_step > 0) {
+    if (page != Page::Language) {
         lv_obj_t *back = button(footer, t(Text::Back), back_clicked, nullptr, &style_button_secondary);
         lv_obj_set_flex_grow(back, 1);
     }
-    const bool last = wizard_step + 1 == kWizardStepCount;
-    lv_obj_t *next = button(footer, t(last ? Text::Done : Text::Continue), wizard_next);
+    Text label = Text::Continue;
+    const lv_style_t *style = &style_button;
+    if (page == Page::Summary) {
+        label = Text::Done;
+    } else if (page == Page::Wifi && !wifi_connected()) {
+        label = Text::Skip;
+        style = &style_button_secondary;
+    }
+    lv_obj_t *next = button(footer, t(label), wizard_next, nullptr, style);
     lv_obj_set_flex_grow(next, 1);
 }
 
@@ -409,9 +458,7 @@ void refresh(lv_timer_t *)
         initialized = true;
         fresh_draft();
         if (!state.prefs.configured) {
-            wizard = true;
-            wizard_step = 0;
-            show(kWizardSteps[0]);
+            wizard_start();
         } else {
             show(Page::Home);
         }
@@ -419,6 +466,7 @@ void refresh(lv_timer_t *)
     }
     if (pending && sent_at != state.completed) complete_command();
     if (media_owed) media_owed = !controller_send(media_command);
+    if (posted_owed) posted_owed = !controller_send(posted_command);
     if (page == Page::Home) {
         if (want_dark() != applied_dark) show(Page::Home);
         else kWidgets[kActiveWidget].refresh();
@@ -437,10 +485,18 @@ void refresh(lv_timer_t *)
 
 const char *t(Text key) { return tr(draft.prefs.locale, key); }
 
+int wizard_step(Page current)
+{
+    if (current == Page::Language) return 1;
+    if (current == Page::Wifi || current == Page::WifiJoin) return 2;
+    return 3;
+}
+
 void show(Page next)
 {
     // A preview belongs to the picker: leaving it, by any route, stops it.
     if (page == Page::Adhan && next != Page::Adhan) media_request(Request::StopPreview);
+    if (wizard && next == Page::Summary) summary_seen = true;
     page = next;
     ensure_theme();
     lv_obj_t *previous = screen;
@@ -449,6 +505,7 @@ void show(Page next)
     lv_obj_set_scrollable(screen, false);
     lv_obj_set_style_base_dir(screen, locale_rtl(draft.prefs.locale) ? LV_BASE_DIR_RTL : LV_BASE_DIR_LTR, 0);
     keyboard = nullptr;
+    autofocus = nullptr;
 
     if (next == Page::Home) {
         kWidgets[kActiveWidget].mount(screen);
@@ -471,6 +528,8 @@ void show(Page next)
         lv_obj_set_hidden(keyboard, true);
         lv_obj_add_event_cb(keyboard, close_keyboard, LV_EVENT_READY, nullptr);
         lv_obj_add_event_cb(keyboard, close_keyboard, LV_EVENT_CANCEL, nullptr);
+        if (autofocus) show_keyboard(autofocus, autofocus_numeric);
+        autofocus = nullptr;
     }
     lv_screen_load(screen);
     // Deferred deletion: the triggering event may still be dispatching.
@@ -512,13 +571,22 @@ void toast(Text message, bool error)
     lv_timer_set_repeat_count(toast_timer, 1);
 }
 
-bool send(Request request, uint32_t storage_token)
+bool send(Request request, uint32_t storage_token, bool on)
 {
-    if (pending) return false;
+    if (pending) {
+        wipe(&draft.credentials, sizeof(draft.credentials));
+        return false;
+    }
     Command action{};
     action.request = request;
     action.storage_token = storage_token;
-    if (!controller_send(request == Request::Save ? draft : action)) {
+    action.on = on;
+    if (request == Request::WifiConnect) action.credentials = draft.credentials;
+    const bool sent = controller_send(request == Request::Save ? draft : action);
+    // The queue holds its own copy; no credentials stay in the UI.
+    wipe(&action.credentials, sizeof(action.credentials));
+    wipe(&draft.credentials, sizeof(draft.credentials));
+    if (!sent) {
         toast(Text::Failed, true);
         return false;
     }
@@ -526,6 +594,42 @@ bool send(Request request, uint32_t storage_token)
     sent_at = state.completed;
     sent_request = request;
     return true;
+}
+
+bool busy() { return pending; }
+
+void post(Request request)
+{
+    posted_command = {};
+    posted_command.request = request;
+    posted_owed = !controller_send(posted_command);
+}
+
+void wizard_start()
+{
+    wizard = true;
+    summary_seen = false;
+    fresh_draft();
+    settings_wizard_start();
+    show(Page::Language);
+}
+
+void wizard_goto(Page next) { show(next); }
+
+void show_keyboard(lv_obj_t *textarea, bool numeric)
+{
+    if (!textarea) return;
+    if (!keyboard) {  // Page still being built: focus when it is complete
+        autofocus = textarea;
+        autofocus_numeric = numeric;
+        return;
+    }
+    lv_keyboard_set_mode(keyboard, numeric ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_keyboard_set_textarea(keyboard, textarea);
+    lv_obj_set_hidden(keyboard, false);
+    lv_obj_add_state(textarea, LV_STATE_FOCUSED);
+    lv_obj_update_layout(screen);
+    lv_obj_scroll_to_view_recursive(textarea, LV_ANIM_OFF);
 }
 
 void media_request(Request request, const char *preview)

@@ -7,80 +7,60 @@
 
 namespace nuros {
 
-// Contemporary recurring civil rules referenced against IANA tzdb 2026f.
-// Zones with irregular rules (for example, Morocco during Ramadan) are omitted;
-// users can enter a custom rule instead. Abbreviations are alphabetic labels
-// accepted by valid_zone_rule() and are never displayed.
+// The catalog is generated from the IANA tz database (tools/generate_zones.py).
+// UTC comes first and is the fallback when no zone is known. Zones are stored
+// by name, so a regenerated catalog may add, reorder or drop entries.
 const Zone zones[] = {
-    {"UTC", "UTC0", NAN, NAN},
-    {"Africa/Algiers", "CET-1", 36.754, 3.059},
-    {"Africa/Cairo", "EET-2EEST,M4.5.5/0,M10.5.4/24", 30.044, 31.236},
-    {"Africa/Dakar", "GMT0", 14.693, -17.447},
-    {"Africa/Johannesburg", "SAST-2", -26.204, 28.047},
-    {"Africa/Khartoum", "CAT-2", 15.501, 32.560},
-    {"Africa/Lagos", "WAT-1", 6.524, 3.379},
-    {"Africa/Nairobi", "EAT-3", -1.286, 36.817},
-    {"Africa/Tunis", "CET-1", 36.807, 10.182},
-    {"America/Chicago", "CST6CDT,M3.2.0,M11.1.0", 41.878, -87.630},
-    {"America/Los_Angeles", "PST8PDT,M3.2.0,M11.1.0", 34.052, -118.244},
-    {"America/New_York", "EST5EDT,M3.2.0,M11.1.0", 40.713, -74.006},
-    {"America/Toronto", "EST5EDT,M3.2.0,M11.1.0", 43.653, -79.383},
-    {"Asia/Almaty", "ALMT-5", 43.238, 76.946},
-    {"Asia/Amman", "AST-3", 31.954, 35.911},
-    {"Asia/Baghdad", "AST-3", 33.315, 44.366},
-    {"Asia/Baku", "AZT-4", 40.409, 49.867},
-    {"Asia/Dhaka", "BST-6", 23.810, 90.413},
-    {"Asia/Dubai", "GST-4", 25.205, 55.271},
-    {"Asia/Jakarta", "WIB-7", -6.209, 106.845},
-    {"Asia/Jayapura", "WIT-9", -2.533, 140.718},
-    {"Asia/Kabul", "AFT-4:30", 34.556, 69.208},
-    {"Asia/Karachi", "PKT-5", 24.861, 67.010},
-    {"Asia/Kathmandu", "NPT-5:45", 27.717, 85.324},
-    {"Asia/Kolkata", "IST-5:30", 22.573, 88.364},
-    {"Asia/Kuala_Lumpur", "MYT-8", 3.139, 101.687},
-    {"Asia/Makassar", "WITA-8", -5.148, 119.433},
-    {"Asia/Manila", "PHT-8", 14.600, 120.984},
-    {"Asia/Qatar", "AST-3", 25.286, 51.531},
-    {"Asia/Riyadh", "AST-3", 24.714, 46.675},
-    {"Asia/Shanghai", "CST-8", 31.230, 121.474},
-    {"Asia/Singapore", "SGT-8", 1.352, 103.820},
-    {"Asia/Tashkent", "UZT-5", 41.300, 69.240},
-    {"Asia/Tehran", "IRST-3:30", 35.689, 51.389},
-    {"Asia/Tokyo", "JST-9", 35.676, 139.650},
-    {"Australia/Adelaide", "ACST-9:30ACDT,M10.1.0,M4.1.0/3", -34.929, 138.601},
-    {"Australia/Sydney", "AEST-10AEDT,M10.1.0,M4.1.0/3", -33.869, 151.209},
-    {"Europe/Amsterdam", "CET-1CEST,M3.5.0,M10.5.0/3", 52.368, 4.904},
-    {"Europe/Berlin", "CET-1CEST,M3.5.0,M10.5.0/3", 52.520, 13.405},
-    {"Europe/Brussels", "CET-1CEST,M3.5.0,M10.5.0/3", 50.850, 4.352},
-    {"Europe/Istanbul", "TRT-3", 41.009, 28.978},
-    {"Europe/London", "GMT0BST,M3.5.0/1,M10.5.0", 51.507, -0.128},
-    {"Europe/Madrid", "CET-1CEST,M3.5.0,M10.5.0/3", 40.417, -3.704},
-    {"Europe/Moscow", "MSK-3", 55.756, 37.617},
-    {"Europe/Paris", "CET-1CEST,M3.5.0,M10.5.0/3", 48.857, 2.352},
-    {"Europe/Rome", "CET-1CEST,M3.5.0,M10.5.0/3", 41.903, 12.496},
-    {"Europe/Sarajevo", "CET-1CEST,M3.5.0,M10.5.0/3", 43.856, 18.413},
-    {"Europe/Stockholm", "CET-1CEST,M3.5.0,M10.5.0/3", 59.329, 18.069},
-    {"Europe/Vienna", "CET-1CEST,M3.5.0,M10.5.0/3", 48.208, 16.374},
-    {"Pacific/Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3", -36.849, 174.763},
+    {"UTC", "UTC0", NAN, NAN, "", false},
+#define ZONE(name, rule, latitude, longitude, country, irregular) {name, rule, latitude, longitude, country, irregular},
+#define OMITTED(name)
+#include "zones.inc"
+#undef OMITTED
+#undef ZONE
 };
 const unsigned zone_count = sizeof(zones) / sizeof(zones[0]);
 
 namespace {
 
-constexpr double kSuggestionRadiusKm = 100.0;
-constexpr double kAmbiguityFactor = 1.5;
+const char *const omitted_zones[] = {
+#define ZONE(name, rule, latitude, longitude, country, irregular)
+#define OMITTED(name) name,
+#include "zones.inc"
+#undef OMITTED
+#undef ZONE
+    nullptr,
+};
+
 constexpr double kEarthRadiusKm = 6371.0;
 constexpr double kPi = 3.14159265358979323846;
 
-// Equirectangular approximation; adequate for the short suggestion radius.
-double distance_km(double lat1, double lon1, double lat2, double lon2)
+char fold(char c)
 {
-    const double to_radians = kPi / 180.0;
-    double dlon = std::fabs(lon2 - lon1);
-    if (dlon > 180.0) dlon = 360.0 - dlon;
-    const double x = dlon * to_radians * std::cos((lat1 + lat2) * 0.5 * to_radians);
-    const double y = (lat2 - lat1) * to_radians;
-    return kEarthRadiusKm * std::sqrt(x * x + y * y);
+    if (c == '_') return ' ';
+    return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+}
+
+// Case-insensitive prefix comparison with '_' and ' ' as equals.
+bool starts_with(const char *text, const char *prefix)
+{
+    for (; *prefix; ++text, ++prefix) {
+        if (!*text || fold(*text) != fold(*prefix)) return false;
+    }
+    return true;
+}
+
+bool contains(const char *text, const char *query)
+{
+    for (; *text; ++text) {
+        if (starts_with(text, query)) return true;
+    }
+    return false;
+}
+
+const char *city_part(const char *name)
+{
+    const char *slash = std::strrchr(name, '/');
+    return slash ? slash + 1 : name;
 }
 
 bool abbreviation(const char *&s)
@@ -93,9 +73,9 @@ bool abbreviation(const char *&s)
 bool digits(const char *&s, int low, int high, int &value)
 {
     if (*s < '0' || *s > '9') return false;
-    value = *s++ - '0';
-    if (*s >= '0' && *s <= '9') value = value * 10 + *s++ - '0';
-    return value >= low && value <= high;
+    value = 0;
+    for (int count = 0; count < 3 && *s >= '0' && *s <= '9'; ++count) value = value * 10 + *s++ - '0';
+    return (*s < '0' || *s > '9') && value >= low && value <= high;
 }
 
 bool hours(const char *&s, int max_hour, int &minutes)
@@ -138,32 +118,90 @@ bool transition(const char *&s)
     }
     if (*s != '/') return true;
     ++s;
-    return hours(s, 24, part);
+    return hours(s, 167, part);
 }
 
 }  // namespace
 
-int suggested_zone(double latitude, double longitude)
+double distance_km(double lat1, double lon1, double lat2, double lon2)
+{
+    const double to_radians = kPi / 180.0;
+    const double p1 = lat1 * to_radians;
+    const double p2 = lat2 * to_radians;
+    const double dp = p2 - p1;
+    const double dl = (lon2 - lon1) * to_radians;
+    const double h = std::sin(dp / 2) * std::sin(dp / 2) +
+                     std::cos(p1) * std::cos(p2) * std::sin(dl / 2) * std::sin(dl / 2);
+    return 2 * kEarthRadiusKm * std::asin(std::sqrt(std::fmin(1.0, h)));
+}
+
+const Zone *zone_find(const char *name)
+{
+    if (!name || !*name) return nullptr;
+    for (unsigned i = 0; i < zone_count; ++i) {
+        if (std::strcmp(zones[i].name, name) == 0) return &zones[i];
+    }
+    return nullptr;
+}
+
+bool zone_omitted(const char *name)
+{
+    if (!name || !*name) return false;
+    for (const char *const *omitted = omitted_zones; *omitted; ++omitted) {
+        if (std::strcmp(*omitted, name) == 0) return true;
+    }
+    return false;
+}
+
+int zone_nearest(double latitude, double longitude, const char *country, double max_km)
 {
     if (!std::isfinite(latitude) || !std::isfinite(longitude)) return -1;
+    const bool any_country = !country || !*country;
     int best = -1;
-    double best_distance = kSuggestionRadiusKm;
+    double best_distance = max_km;
     for (unsigned i = 0; i < zone_count; ++i) {
-        if (!std::isfinite(zones[i].latitude)) continue;
-        const double d = distance_km(latitude, longitude, zones[i].latitude, zones[i].longitude);
+        const Zone &zone = zones[i];
+        if (!std::isfinite(zone.latitude)) continue;
+        if (!any_country && std::strncmp(zone.country, country, 2) != 0) continue;
+        const double d = distance_km(latitude, longitude, zone.latitude, zone.longitude);
         if (d <= best_distance) {
             best = static_cast<int>(i);
             best_distance = d;
         }
     }
-    if (best < 0) return -1;
-    // Refuse a suggestion near a boundary between different civil rules.
-    for (unsigned i = 0; i < zone_count; ++i) {
-        if (!std::isfinite(zones[i].latitude) || std::strcmp(zones[i].rule, zones[best].rule) == 0) continue;
-        const double d = distance_km(latitude, longitude, zones[i].latitude, zones[i].longitude);
-        if (d <= best_distance * kAmbiguityFactor) return -1;
-    }
     return best;
+}
+
+size_t zone_search(const char *query, uint16_t *out, size_t capacity)
+{
+    if (!query) return 0;
+    while (*query == ' ') ++query;
+    if (!*query) return 0;
+    const bool code = std::strlen(query) == 2 && query[0] != ' ' && query[1] != ' ';
+    size_t total = 0;
+    // First the zones whose city starts with the query or whose country code
+    // equals it, then the zones whose name contains it.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (unsigned i = 0; i < zone_count; ++i) {
+            const Zone &zone = zones[i];
+            const bool first = starts_with(city_part(zone.name), query) ||
+                               (code && zone.country[0] && starts_with(zone.country, query));
+            const bool match = first || contains(zone.name, query);
+            if (!match || first != (pass == 0)) continue;
+            if (total < capacity) out[total] = uint16_t(i);
+            ++total;
+        }
+    }
+    return total;
+}
+
+void zone_city(const char *name, char *out, size_t size)
+{
+    if (!size) return;
+    const char *city = name ? city_part(name) : "";
+    size_t n = 0;
+    for (; city[n] && n + 1 < size; ++n) out[n] = city[n] == '_' ? ' ' : city[n];
+    out[n] = 0;
 }
 
 bool valid_zone_rule(const char *s, size_t capacity)
@@ -179,10 +217,11 @@ bool valid_zone_rule(const char *s, size_t capacity)
            take(s, ',') && transition(s) && *s == 0;
 }
 
-bool activate_zone(unsigned index, const char *custom_rule)
+bool activate_zone(const char *name, const char *custom_rule)
 {
-    const char *rule = index < zone_count ? zones[index].rule : nullptr;
-    if (index == custom_zone && valid_zone_rule(custom_rule, kZoneRuleCapacity)) rule = custom_rule;
+    const Zone *zone = zone_find(name);
+    const char *rule = zone ? zone->rule : nullptr;
+    if (name && !*name && valid_zone_rule(custom_rule, kZoneRuleCapacity)) rule = custom_rule;
     if (!rule || setenv("TZ", rule, 1) != 0) return false;
     tzset();
     return true;

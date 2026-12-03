@@ -57,9 +57,15 @@ TEST_CASE(catalog_rules_are_valid_and_names_unique)
     for (unsigned i = 0; i < zone_count; ++i) {
         CHECK(valid_zone_rule(zones[i].rule, std::strlen(zones[i].rule) + 1));
         CHECK(std::strlen(zones[i].rule) < kZoneRuleCapacity);
+        CHECK(std::strlen(zones[i].name) < kZoneNameCapacity);
         for (unsigned j = i + 1; j < zone_count; ++j) CHECK(std::strcmp(zones[i].name, zones[j].name) != 0);
+        if (i == 0) continue;
+        // Every catalog zone has a reference city and an ISO country code.
+        CHECK(std::isfinite(zones[i].latitude) && std::isfinite(zones[i].longitude));
+        CHECK(std::strlen(zones[i].country) == 2);
     }
-    CHECK(zone_count < custom_zone);
+    CHECK(std::strcmp(zones[0].name, "UTC") == 0);
+    CHECK(zone_count > 400 && zone_count < 0xFFFF);  // Indices are stored as uint16_t
 }
 
 TEST_CASE(custom_rule_validation)
@@ -74,29 +80,104 @@ TEST_CASE(custom_rule_validation)
     CHECK(!valid_zone_rule("CET-15", 64));
     CHECK(!valid_zone_rule("CET-1CEST", 64));
     CHECK(!valid_zone_rule("CET-1CEST,M13.5.0,M10.5.0", 64));
-    CHECK(!valid_zone_rule("CET-1CEST,M3.5.0,M10.5.0/25", 64));
+    // Transition times beyond 24 h follow RFC 8536 (Jerusalem, Gaza).
+    CHECK(valid_zone_rule("IST-2IDT,M3.4.4/26,M10.5.0", 64));
+    CHECK(valid_zone_rule("EET-2EEST,M3.4.4/50,M10.4.4/50", 64));
+    CHECK(!valid_zone_rule("CET-1CEST,M3.5.0,M10.5.0/168", 64));
+    CHECK(!valid_zone_rule("CET-1CEST,M3.5.0,M10.5.0/2:60", 64));
     CHECK(!valid_zone_rule("CET-1CEST,M3.5.0,M10.5.0 ", 64));
     const char unterminated[3] = {'C', 'E', 'T'};
     CHECK(!valid_zone_rule(unterminated, sizeof(unterminated)));
     CHECK(!valid_zone_rule(nullptr, 64));
 }
 
-TEST_CASE(zone_suggestion_is_conservative)
+TEST_CASE(zone_lookup_by_name)
 {
-    CHECK(suggested_zone(52.52, 13.40) == zone_index("Europe/Berlin"));
-    CHECK(suggested_zone(51.50, -0.12) == zone_index("Europe/London"));
-    CHECK(suggested_zone(-6.2, 106.8) == zone_index("Asia/Jakarta"));
-    CHECK(suggested_zone(0.0, 0.0) == -1);          // Open ocean
-    CHECK(suggested_zone(48.57, 7.75) == -1);       // Outside every reference radius
-    CHECK(suggested_zone(NAN, 13.0) == -1);
+    CHECK(zone_find("Europe/Berlin") == &zones[zone_index("Europe/Berlin")]);
+    CHECK(zone_find("UTC") == &zones[0]);
+    CHECK(zone_find("Europe/berlin") == nullptr);
+    CHECK(zone_find("Mars/Olympus") == nullptr);
+    CHECK(zone_find("") == nullptr);
+    CHECK(zone_find(nullptr) == nullptr);
+    // Left out because the C library cannot apply their rules.
+    CHECK(zone_find("America/Nuuk") == nullptr);
+    CHECK(zone_omitted("America/Nuuk"));
+    CHECK(zone_omitted("America/Godthab"));  // Link to America/Nuuk
+    CHECK(!zone_omitted("Europe/Berlin"));
+    CHECK(!zone_omitted(""));
+    CHECK(!zone_omitted(nullptr));
+}
+
+TEST_CASE(nearest_zone_prefers_the_country)
+{
+    CHECK(zone_nearest(52.52, 13.40, "DE", 1500) == zone_index("Europe/Berlin"));
+    CHECK(zone_nearest(-6.2, 106.8, nullptr, 1500) == zone_index("Asia/Jakarta"));
+    // Strasbourg is nearer to Busingen than to Paris, but France keeps Paris.
+    CHECK(zone_nearest(48.57, 7.75, "FR", 1500) == zone_index("Europe/Paris"));
+    CHECK(zone_nearest(48.57, 7.75, nullptr, 1500) != zone_index("Europe/Paris"));
+    CHECK(zone_nearest(-50.0, -140.0, nullptr, 1500) == -1);  // South Pacific
+    CHECK(zone_nearest(52.52, 13.40, "XX", 1500) == -1);
+    CHECK(zone_nearest(NAN, 13.0, nullptr, 1500) == -1);
+}
+
+TEST_CASE(zone_search_ranks_city_prefixes_first)
+{
+    uint16_t found[8]{};
+    size_t n = zone_search("berl", found, 8);
+    CHECK(n >= 1);
+    CHECK(found[0] == zone_index("Europe/Berlin"));
+    n = zone_search("st johns", found, 8);  // '_' and ' ' compare equal
+    CHECK(n >= 1);
+    CHECK(found[0] == zone_index("America/St_Johns"));
+    n = zone_search("york", found, 8);  // Substring of the name
+    CHECK(n == 1);
+    CHECK(found[0] == zone_index("America/New_York"));
+    n = zone_search("NEW", found, 8);
+    CHECK(n >= 1);
+    char city[kZoneNameCapacity];
+    zone_city(zones[found[0]].name, city, sizeof(city));
+    CHECK(std::strncmp(city, "New", 3) == 0);
+    n = zone_search("tr", found, 8);  // Country code
+    bool istanbul = false;
+    for (size_t i = 0; i < n && i < 8; ++i) istanbul |= found[i] == zone_index("Europe/Istanbul");
+    CHECK(istanbul);
+    // The count is complete even when only `capacity` indices are written.
+    uint16_t few[3] = {0xFFFF, 0xFFFF, 0xFFFF};
+    n = zone_search("a", few, 2);
+    CHECK(n > 2);
+    CHECK(few[2] == 0xFFFF);
+    CHECK(zone_search("", found, 8) == 0);
+    CHECK(zone_search("   ", found, 8) == 0);
+    CHECK(zone_search(nullptr, found, 8) == 0);
+    CHECK(zone_search("xyzzy", found, 8) == 0);
+}
+
+TEST_CASE(zone_city_label)
+{
+    char city[16];
+    zone_city("America/Argentina/Buenos_Aires", city, sizeof(city));
+    CHECK(std::strcmp(city, "Buenos Aires") == 0);
+    zone_city("UTC", city, sizeof(city));
+    CHECK(std::strcmp(city, "UTC") == 0);
+    zone_city("America/St_Johns", city, 4);
+    CHECK(std::strcmp(city, "St ") == 0);
+    zone_city(nullptr, city, sizeof(city));
+    CHECK(city[0] == 0);
 }
 
 TEST_CASE(activate_zone_rejects_invalid_selection)
 {
-    CHECK(activate_zone(0, nullptr));
-    CHECK(!activate_zone(zone_count, nullptr));
-    CHECK(!activate_zone(custom_zone, "bogus"));
-    CHECK(activate_zone(custom_zone, "IST-5:30"));
+    CHECK(activate_zone("UTC", nullptr));
+    CHECK(activate_zone("Asia/Kolkata", nullptr));
+    CHECK(local_hour(0) == 5);
+    CHECK(!activate_zone("Mars/Olympus", nullptr));
+    CHECK(!activate_zone(nullptr, "IST-5:30"));
+    CHECK(!activate_zone("", "bogus"));
+    CHECK(activate_zone("", "NPT-5:45"));
+    CHECK(local_hour(0) == 5);
+    // A catalog name wins over a custom rule.
+    CHECK(activate_zone("Europe/Berlin", "NPT-5:45"));
+    CHECK(local_hour(0) == 1);
 }
 
 TEST_CASE(manual_time_conversion)

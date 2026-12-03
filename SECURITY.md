@@ -19,4 +19,4 @@ Please allow reasonable time for investigation before public disclosure. A maint
 
 ## Sensitive data
 
-Keep credentials, personal locations and access tokens out of logs and issue reports. The firmware uses session-only Wi-Fi credentials. [Security design](docs/SECURITY.md)
+Keep credentials, personal locations and access tokens out of logs and issue reports. Wi-Fi passwords are persisted only in builds with NVS encryption; otherwise they last until the next restart. [Security design](docs/SECURITY.md)

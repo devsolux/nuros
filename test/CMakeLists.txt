@@ -22,10 +22,12 @@ add_executable(nuros_host_tests
     host/test_strings.cpp
     host/test_sd_policy.cpp
     host/test_adhan_catalog.cpp
+    host/test_place.cpp
     ${NUROS_SRC}/prayer/prayer_settings.cpp
     ${NUROS_SRC}/prayer/prayer_calculator.cpp
     ${NUROS_SRC}/prayer/prayer_time.cpp
     ${NUROS_SRC}/app/clock.cpp
+    ${NUROS_SRC}/app/place.cpp
     ${NUROS_SRC}/app/schedule.cpp
     ${NUROS_SRC}/storage/sd_policy.cpp
     ${NUROS_SRC}/audio/adhan_catalog.cpp

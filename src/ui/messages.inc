@@ -65,26 +65,87 @@ MESSAGE(Longitude,
 MESSAGE(Zone,
     "Time zone", "Zeitzone", "Fuseau horaire", "Fuso orario", "Tijdzone",
     "Zona horaria", "Saat dilimi", "المنطقة الزمنية", "Zona waktu", "时区")
-MESSAGE(Suggest,
-    "Suggest time zone", "Zeitzone vorschlagen", "Suggérer un fuseau", "Suggerisci fuso", "Tijdzone voorstellen",
-    "Sugerir zona horaria", "Saat dilimi öner", "اقتراح منطقة زمنية", "Sarankan zona waktu", "建议时区")
-MESSAGE(NoSuggestion,
-    "No nearby time zone found. Select one from the list.",
-    "Keine Zeitzone in der Nähe. Bitte aus der Liste wählen.",
-    "Aucun fuseau proche. Choisissez-en un dans la liste.",
-    "Nessun fuso vicino. Sceglilo dall’elenco.",
-    "Geen tijdzone in de buurt. Kies er een uit de lijst.",
-    "No hay zona cercana. Elige una de la lista.",
-    "Yakında saat dilimi yok. Listeden seçin.",
-    "لا توجد منطقة زمنية قريبة. اختر من القائمة.",
-    "Tidak ada zona waktu terdekat. Pilih dari daftar.",
-    "附近没有时区，请从列表中选择。")
 MESSAGE(ChooseZone,
     "Select a time zone", "Zeitzone auswählen", "Choisir un fuseau", "Seleziona un fuso", "Kies een tijdzone",
     "Elige una zona horaria", "Saat dilimi seçin", "اختر منطقة زمنية", "Pilih zona waktu", "请选择时区")
 MESSAGE(CustomZone,
     "Custom POSIX rule", "Eigene POSIX-Regel", "Règle POSIX personnalisée", "Regola POSIX personale", "Eigen POSIX-regel",
     "Regla POSIX personalizada", "Özel POSIX kuralı", "قاعدة POSIX مخصصة", "Aturan POSIX khusus", "自定义POSIX规则")
+MESSAGE(AlmostDone,
+    "Almost done", "Fast fertig", "Presque terminé", "Quasi fatto", "Bijna klaar", "Casi listo", "Neredeyse bitti",
+    "أوشكت على الانتهاء", "Hampir selesai", "即将完成")
+MESSAGE(ReviewHint,
+    "Check the details. You can change them later in Settings.",
+    "Prüfen Sie die Angaben. Sie können sie später in den Einstellungen ändern.",
+    "Vérifiez les informations. Vous pourrez les modifier dans les réglages.",
+    "Controlla i dati. Puoi modificarli in seguito nelle impostazioni.",
+    "Controleer de gegevens. Je kunt ze later wijzigen in Instellingen.",
+    "Revisa los datos. Puedes cambiarlos más tarde en Ajustes.",
+    "Bilgileri kontrol edin. Daha sonra Ayarlar’dan değiştirebilirsiniz.",
+    "تحقق من البيانات. يمكنك تغييرها لاحقًا من الإعدادات.",
+    "Periksa detailnya. Anda dapat mengubahnya nanti di Pengaturan.", "请核对信息。之后可在设置中更改。")
+MESSAGE(Detecting,
+    "Finding your location…", "Standort wird ermittelt…", "Recherche de votre position…", "Ricerca della posizione…",
+    "Locatie bepalen…", "Buscando tu ubicación…", "Konumunuz bulunuyor…", "جارٍ تحديد موقعك…", "Mencari lokasi Anda…",
+    "正在确定您的位置…")
+MESSAGE(LocationNotFound,
+    "Location not found. Choose your time zone.", "Standort nicht gefunden. Wählen Sie Ihre Zeitzone.",
+    "Position introuvable. Choisissez votre fuseau horaire.", "Posizione non trovata. Scegli il tuo fuso orario.",
+    "Locatie niet gevonden. Kies je tijdzone.", "Ubicación no encontrada. Elige tu zona horaria.",
+    "Konum bulunamadı. Saat diliminizi seçin.", "لم يتم العثور على الموقع. اختر منطقتك الزمنية.",
+    "Lokasi tidak ditemukan. Pilih zona waktu Anda.", "未找到位置。请选择您的时区。")
+MESSAGE(WaitingTime,
+    "Getting the time from the internet…", "Uhrzeit wird aus dem Internet geholt…",
+    "Récupération de l’heure sur Internet…", "Recupero dell’ora da Internet…", "Tijd ophalen van internet…",
+    "Obteniendo la hora de Internet…", "Saat internetten alınıyor…", "جارٍ جلب الوقت من الإنترنت…",
+    "Mengambil waktu dari internet…", "正在从互联网获取时间…")
+MESSAGE(EnterCoordinates,
+    "Enter coordinates", "Koordinaten eingeben", "Saisir les coordonnées", "Inserisci le coordinate",
+    "Coördinaten invoeren", "Introducir coordenadas", "Koordinat girin", "إدخال الإحداثيات", "Masukkan koordinat",
+    "输入坐标")
+MESSAGE(DetectLocation,
+    "Detect automatically", "Automatisch ermitteln", "Détecter automatiquement", "Rileva automaticamente",
+    "Automatisch bepalen", "Detectar automáticamente", "Otomatik bul", "تحديد تلقائي", "Deteksi otomatis", "自动检测")
+MESSAGE(DetectNeedsWifi,
+    "Connect to Wi-Fi to detect the location.", "Für die automatische Ermittlung mit dem WLAN verbinden.",
+    "Connectez-vous au Wi-Fi pour détecter la position.", "Connettiti al Wi-Fi per rilevare la posizione.",
+    "Verbind met wifi om de locatie te bepalen.", "Conéctate a Wi-Fi para detectar la ubicación.",
+    "Konumu bulmak için Wi-Fi’a bağlanın.", "اتصل بشبكة واي فاي لتحديد الموقع.",
+    "Sambungkan ke Wi-Fi untuk mendeteksi lokasi.", "连接无线网络以检测位置。")
+MESSAGE(SearchZone,
+    "Search a city or country code", "Stadt oder Ländercode suchen", "Chercher une ville ou un code pays",
+    "Cerca città o codice paese", "Zoek een stad of landcode", "Buscar ciudad o código de país",
+    "Şehir veya ülke kodu arayın", "ابحث عن مدينة أو رمز دولة", "Cari kota atau kode negara", "搜索城市或国家代码")
+MESSAGE(Suggested,
+    "Suggested", "Vorschläge", "Suggestions", "Suggeriti", "Voorgesteld", "Sugerencias", "Öneriler", "مقترحات",
+    "Saran", "推荐")
+MESSAGE(MoreResults,
+    "More results: refine the search", "Weitere Treffer: Suche verfeinern", "Autres résultats : affinez la recherche",
+    "Altri risultati: affina la ricerca", "Meer resultaten: verfijn de zoekopdracht",
+    "Más resultados: afina la búsqueda", "Daha fazla sonuç: aramayı daraltın", "مزيد من النتائج: حسّن البحث",
+    "Hasil lainnya: perjelas pencarian", "还有更多结果：请细化搜索")
+MESSAGE(NoMatches,
+    "No time zone found", "Keine Zeitzone gefunden", "Aucun fuseau trouvé", "Nessun fuso trovato",
+    "Geen tijdzone gevonden", "No se encontró ninguna zona horaria", "Saat dilimi bulunamadı",
+    "لم يتم العثور على منطقة زمنية", "Zona waktu tidak ditemukan", "未找到时区")
+MESSAGE(IrregularZone,
+    "This region changes its clock on dates a fixed rule cannot follow. Check the time after each change.",
+    "Diese Region stellt die Uhr an Tagen um, denen keine feste Regel folgt. Prüfen Sie die Uhrzeit nach jeder Umstellung.",
+    "Cette région change d’heure à des dates qu’aucune règle fixe ne suit. Vérifiez l’heure après chaque changement.",
+    "Questa regione cambia l’ora in date che nessuna regola fissa segue. Controlla l’ora dopo ogni cambio.",
+    "Deze regio verzet de klok op data die geen vaste regel volgen. Controleer de tijd na elke wijziging.",
+    "Esta región cambia la hora en fechas que ninguna regla fija sigue. Comprueba la hora después de cada cambio.",
+    "Bu bölge saati sabit bir kurala uymayan tarihlerde değiştirir. Her değişiklikten sonra saati kontrol edin.",
+    "تغيّر هذه المنطقة الساعة في تواريخ لا تتبع قاعدة ثابتة. تحقق من الوقت بعد كل تغيير.",
+    "Wilayah ini mengubah jam pada tanggal yang tidak mengikuti aturan tetap. Periksa waktu setelah setiap perubahan.",
+    "该地区的时间调整日期不遵循固定规则。每次调整后请检查时间。")
+MESSAGE(NotSet,
+    "Not set", "Nicht festgelegt", "Non défini", "Non impostato", "Niet ingesteld", "Sin definir", "Ayarlanmadı",
+    "غير محدد", "Belum diatur", "未设置")
+MESSAGE(NeedLocation,
+    "Set your location first.", "Legen Sie zuerst Ihren Standort fest.", "Définissez d’abord votre position.",
+    "Imposta prima la tua posizione.", "Stel eerst je locatie in.", "Primero define tu ubicación.",
+    "Önce konumunuzu belirleyin.", "حدّد موقعك أولًا.", "Atur lokasi Anda terlebih dahulu.", "请先设置您的位置。")
 
 // Date and time
 MESSAGE(DateTime,
@@ -435,17 +496,6 @@ MESSAGE(Wifi,
 MESSAGE(WifiEnable,
     "Enable Wi-Fi", "WLAN aktivieren", "Activer le Wi-Fi", "Attiva Wi-Fi", "Wifi inschakelen",
     "Activar Wi-Fi", "Wi-Fi’ı etkinleştir", "تفعيل واي فاي", "Aktifkan Wi-Fi", "启用无线网络")
-MESSAGE(WifiHint,
-    "Credentials are kept in memory only. Enter them again after a power loss.",
-    "Zugangsdaten bleiben nur im Arbeitsspeicher. Nach einem Stromausfall erneut eingeben.",
-    "Les identifiants restent uniquement en mémoire. Saisissez-les à nouveau après une coupure de courant.",
-    "Le credenziali restano solo in memoria. Inseriscile di nuovo dopo un’interruzione di corrente.",
-    "Inloggegevens blijven alleen in het geheugen. Voer ze opnieuw in na een stroomstoring.",
-    "Las credenciales solo se guardan en memoria. Vuelve a introducirlas tras un corte de luz.",
-    "Bilgiler yalnızca bellekte tutulur. Elektrik kesintisinden sonra yeniden girin.",
-    "تحفظ بيانات الدخول في الذاكرة فقط. أدخلها مرة أخرى بعد انقطاع الكهرباء.",
-    "Kredensial hanya disimpan di memori. Masukkan lagi setelah listrik padam.",
-    "凭据仅保存在内存中，断电后需重新输入。")
 MESSAGE(SSID,
     "Network name", "Netzwerkname", "Nom du réseau", "Nome rete", "Netwerknaam",
     "Nombre de red", "Ağ adı", "اسم الشبكة", "Nama jaringan", "网络名称")
@@ -458,6 +508,121 @@ MESSAGE(Online,
 MESSAGE(Offline,
     "Offline", "Offline", "Hors ligne", "Offline", "Offline",
     "Sin conexión", "Çevrimdışı", "غير متصل", "Luring", "离线")
+MESSAGE(JoinWifi,
+    "Connect to Wi-Fi", "Mit WLAN verbinden", "Se connecter au Wi-Fi", "Connettiti al Wi-Fi", "Verbinden met wifi",
+    "Conectar a Wi-Fi", "Wi-Fi’a bağlanın", "الاتصال بشبكة واي فاي", "Sambungkan ke Wi-Fi", "连接无线网络")
+MESSAGE(WifiSetupHint,
+    "With the internet, NurOS finds your location and time zone and keeps the clock exact. Prayer times always work offline.",
+    "Mit Internet findet NurOS Ihren Standort und Ihre Zeitzone und hält die Uhr genau. Gebetszeiten funktionieren immer auch offline.",
+    "Avec Internet, NurOS trouve votre position et votre fuseau horaire et garde l’heure exacte. Les horaires de prière fonctionnent toujours hors ligne.",
+    "Con Internet, NurOS trova la tua posizione e il fuso orario e mantiene l’ora esatta. Gli orari di preghiera funzionano sempre anche offline.",
+    "Met internet vindt NurOS je locatie en tijdzone en houdt de klok exact. Gebedstijden werken altijd ook offline.",
+    "Con Internet, NurOS encuentra tu ubicación y zona horaria y mantiene la hora exacta. Los horarios de oración siempre funcionan sin conexión.",
+    "NurOS internetle konumunuzu ve saat diliminizi bulur ve saati doğru tutar. Namaz vakitleri her zaman çevrimdışı da çalışır.",
+    "مع الإنترنت يحدد NurOS موقعك ومنطقتك الزمنية ويضبط الساعة بدقة. تعمل مواقيت الصلاة دائمًا دون اتصال.",
+    "Dengan internet, NurOS menemukan lokasi dan zona waktu Anda serta menjaga jam tetap tepat. Waktu salat selalu berfungsi secara offline.",
+    "联网后，NurOS 会自动确定您的位置和时区，并保持时钟准确。礼拜时间始终可离线使用。")
+MESSAGE(WifiOffHint,
+    "Wi-Fi is off. Prayer times and alerts work offline.",
+    "WLAN ist aus. Gebetszeiten und Hinweise funktionieren offline.",
+    "Le Wi-Fi est désactivé. Les horaires et les alertes fonctionnent hors ligne.",
+    "Il Wi-Fi è spento. Orari e avvisi funzionano offline.", "Wifi is uit. Gebedstijden en meldingen werken offline.",
+    "El Wi-Fi está apagado. Los horarios y avisos funcionan sin conexión.",
+    "Wi-Fi kapalı. Namaz vakitleri ve uyarılar çevrimdışı çalışır.",
+    "واي فاي متوقف. تعمل المواقيت والتنبيهات دون اتصال.",
+    "Wi-Fi mati. Waktu salat dan pengingat tetap berfungsi offline.", "无线网络已关闭。礼拜时间和提醒可离线使用。")
+MESSAGE(Networks,
+    "Networks", "Netzwerke", "Réseaux", "Reti", "Netwerken", "Redes", "Ağlar", "الشبكات", "Jaringan", "网络")
+MESSAGE(OtherNetwork,
+    "Other network…", "Anderes Netzwerk…", "Autre réseau…", "Altra rete…", "Ander netwerk…", "Otra red…", "Başka ağ…",
+    "شبكة أخرى…", "Jaringan lain…", "其他网络…")
+MESSAGE(Secured,
+    "Secured", "Gesichert", "Sécurisé", "Protetta", "Beveiligd", "Protegida", "Güvenli", "محمية", "Aman", "已加密")
+MESSAGE(OpenNetwork,
+    "Open (no password)", "Offen (kein Passwort)", "Ouvert (sans mot de passe)", "Aperta (senza password)",
+    "Open (geen wachtwoord)", "Abierta (sin contraseña)", "Açık (şifresiz)", "مفتوحة (بلا كلمة مرور)",
+    "Terbuka (tanpa kata sandi)", "开放（无密码）")
+MESSAGE(Connecting,
+    "Connecting…", "Verbinden…", "Connexion…", "Connessione…", "Verbinden…", "Conectando…", "Bağlanıyor…",
+    "جارٍ الاتصال…", "Menyambungkan…", "正在连接…")
+MESSAGE(Scanning,
+    "Searching for networks…", "Suche nach Netzwerken…", "Recherche de réseaux…", "Ricerca reti…",
+    "Netwerken zoeken…", "Buscando redes…", "Ağlar aranıyor…", "جارٍ البحث عن الشبكات…", "Mencari jaringan…",
+    "正在搜索网络…")
+MESSAGE(NoNetworks,
+    "No networks found", "Keine Netzwerke gefunden", "Aucun réseau trouvé", "Nessuna rete trovata",
+    "Geen netwerken gevonden", "No se encontraron redes", "Ağ bulunamadı", "لم يتم العثور على شبكات",
+    "Tidak ada jaringan", "未找到网络")
+MESSAGE(Connect,
+    "Connect", "Verbinden", "Se connecter", "Connetti", "Verbinden", "Conectar", "Bağlan", "اتصال", "Sambungkan", "连接")
+MESSAGE(WrongPassword,
+    "Wrong password. Check it and try again.", "Falsches Passwort. Bitte prüfen und erneut versuchen.",
+    "Mot de passe incorrect. Vérifiez-le et réessayez.", "Password errata. Controllala e riprova.",
+    "Onjuist wachtwoord. Controleer het en probeer het opnieuw.",
+    "Contraseña incorrecta. Revísala e inténtalo de nuevo.", "Şifre yanlış. Kontrol edip tekrar deneyin.",
+    "كلمة المرور غير صحيحة. تحقق منها وحاول مرة أخرى.", "Kata sandi salah. Periksa lalu coba lagi.", "密码错误。请检查后重试。")
+MESSAGE(NetworkNotFound,
+    "Network not found. Move closer to the router or check the name.",
+    "Netzwerk nicht gefunden. Näher an den Router gehen oder den Namen prüfen.",
+    "Réseau introuvable. Rapprochez-vous du routeur ou vérifiez le nom.",
+    "Rete non trovata. Avvicinati al router o controlla il nome.",
+    "Netwerk niet gevonden. Ga dichter bij de router of controleer de naam.",
+    "Red no encontrada. Acércate al router o revisa el nombre.",
+    "Ağ bulunamadı. Modeme yaklaşın veya adı kontrol edin.",
+    "لم يتم العثور على الشبكة. اقترب من الموجّه أو تحقق من الاسم.",
+    "Jaringan tidak ditemukan. Dekati router atau periksa namanya.", "未找到网络。请靠近路由器或检查网络名称。")
+MESSAGE(NoAddress,
+    "Connected, but the router assigned no address.", "Verbunden, aber der Router hat keine Adresse vergeben.",
+    "Connecté, mais le routeur n’a attribué aucune adresse.", "Connesso, ma il router non ha assegnato un indirizzo.",
+    "Verbonden, maar de router gaf geen adres.", "Conectado, pero el router no asignó ninguna dirección.",
+    "Bağlandı ancak modem adres vermedi.", "تم الاتصال، لكن الموجّه لم يمنح عنوانًا.",
+    "Tersambung, tetapi router tidak memberi alamat.", "已连接，但路由器未分配地址。")
+MESSAGE(ConnectFailed,
+    "Could not connect. Try again.", "Verbindung fehlgeschlagen. Erneut versuchen.",
+    "Connexion impossible. Réessayez.", "Connessione non riuscita. Riprova.",
+    "Verbinden mislukt. Probeer het opnieuw.", "No se pudo conectar. Inténtalo de nuevo.",
+    "Bağlanılamadı. Tekrar deneyin.", "تعذّر الاتصال. حاول مرة أخرى.", "Tidak dapat tersambung. Coba lagi.",
+    "无法连接。请重试。")
+MESSAGE(InternetOk,
+    "Internet available", "Internet verfügbar", "Internet disponible", "Internet disponibile", "Internet beschikbaar",
+    "Internet disponible", "İnternet var", "الإنترنت متاح", "Internet tersedia", "互联网可用")
+MESSAGE(InternetChecking,
+    "Checking internet…", "Internet wird geprüft…", "Vérification d’Internet…", "Verifica di Internet…",
+    "Internet controleren…", "Comprobando Internet…", "İnternet kontrol ediliyor…", "جارٍ التحقق من الإنترنت…",
+    "Memeriksa internet…", "正在检查互联网…")
+MESSAGE(InternetNone,
+    "No internet access", "Kein Internetzugang", "Pas d’accès à Internet", "Nessun accesso a Internet",
+    "Geen internettoegang", "Sin acceso a Internet", "İnternet erişimi yok", "لا يوجد اتصال بالإنترنت",
+    "Tidak ada akses internet", "无法访问互联网")
+MESSAGE(NotConnected,
+    "Not connected", "Nicht verbunden", "Non connecté", "Non connesso", "Niet verbonden", "No conectado",
+    "Bağlı değil", "غير متصل", "Tidak tersambung", "未连接")
+MESSAGE(ForgetNetwork,
+    "Forget network", "Netzwerk entfernen", "Oublier ce réseau", "Dimentica rete", "Netwerk vergeten", "Olvidar red",
+    "Ağı unut", "نسيان الشبكة", "Lupakan jaringan", "忘记网络")
+MESSAGE(PasswordShort,
+    "Wi-Fi passwords have at least 8 characters.", "WLAN-Passwörter haben mindestens 8 Zeichen.",
+    "Un mot de passe Wi-Fi compte au moins 8 caractères.", "Le password Wi-Fi hanno almeno 8 caratteri.",
+    "Wifi-wachtwoorden hebben minstens 8 tekens.", "Las contraseñas Wi-Fi tienen al menos 8 caracteres.",
+    "Wi-Fi şifreleri en az 8 karakterdir.", "تتكون كلمة مرور واي فاي من 8 أحرف على الأقل.",
+    "Kata sandi Wi-Fi minimal 8 karakter.", "无线网络密码至少 8 个字符。")
+MESSAGE(SavedSecurely,
+    "The password is stored encrypted on this device.",
+    "Das Passwort wird verschlüsselt auf diesem Gerät gespeichert.",
+    "Le mot de passe est enregistré chiffré sur cet appareil.",
+    "La password è salvata cifrata su questo dispositivo.",
+    "Het wachtwoord wordt versleuteld op dit apparaat bewaard.",
+    "La contraseña se guarda cifrada en este dispositivo.", "Şifre bu cihazda şifrelenmiş olarak saklanır.",
+    "تُحفظ كلمة المرور مشفّرة على هذا الجهاز.", "Kata sandi disimpan terenkripsi di perangkat ini.", "密码已加密保存在本设备上。")
+MESSAGE(SavedUntilRestart,
+    "The password is kept until the device restarts.", "Das Passwort bleibt bis zum Neustart gespeichert.",
+    "Le mot de passe est conservé jusqu’au redémarrage.", "La password resta in memoria fino al riavvio.",
+    "Het wachtwoord blijft bewaard tot het apparaat opnieuw start.",
+    "La contraseña se conserva hasta que se reinicie el dispositivo.", "Şifre cihaz yeniden başlayana kadar tutulur.",
+    "تُحفظ كلمة المرور حتى إعادة تشغيل الجهاز.", "Kata sandi disimpan sampai perangkat dinyalakan ulang.",
+    "密码将保留到设备重启。")
+MESSAGE(Skip,
+    "Skip", "Überspringen", "Passer", "Salta", "Overslaan", "Omitir", "Atla", "تخطٍّ", "Lewati", "跳过")
 
 // Device and storage
 MESSAGE(Device,
@@ -581,8 +746,9 @@ MESSAGE(StorageError,
     "Settings storage error", "Fehler im Einstellungsspeicher", "Erreur de stockage des réglages", "Errore memoria impostazioni", "Opslagfout instellingen",
     "Error al guardar ajustes", "Ayar belleği hatası", "خطأ في تخزين الإعدادات", "Kesalahan penyimpanan pengaturan", "设置存储错误")
 MESSAGE(WifiError,
-    "Enter Wi-Fi credentials to connect", "WLAN-Zugangsdaten eingeben", "Saisissez les identifiants Wi-Fi", "Inserisci le credenziali Wi-Fi", "Voer de wifigegevens in",
-    "Introduce las credenciales de Wi-Fi", "Wi-Fi bilgilerini girin", "أدخل بيانات الشبكة للاتصال", "Masukkan kredensial Wi-Fi", "请输入无线网络凭据")
+    "Wi-Fi could not be started", "WLAN konnte nicht gestartet werden", "Impossible de démarrer le Wi-Fi",
+    "Impossibile avviare il Wi-Fi", "Wifi kon niet worden gestart", "No se pudo iniciar el Wi-Fi",
+    "Wi-Fi başlatılamadı", "تعذّر تشغيل واي فاي", "Wi-Fi tidak dapat dimulai", "无法启动无线网络")
 
 // Home screen
 MESSAGE(Next,

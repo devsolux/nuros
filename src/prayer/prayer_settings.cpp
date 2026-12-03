@@ -33,6 +33,41 @@ constexpr CalculationMethodDefinition kCalculationMethods[] = {
     {kCalculationMethodCustomInterval, "CUSTOM INTERVAL", 180U, 0U, 90U},
 };
 
+// Customary authorities by country. Countries without a national convention
+// use the Muslim World League default.
+struct CountryConvention {
+    char country[3];
+    uint8_t method;
+    AsrSchool asr;
+};
+constexpr CountryConvention kCountryConventions[] = {
+    {"AE", 16U, AsrSchool::Standard},  // Dubai
+    {"AF", 1U, AsrSchool::Hanafi},     // Karachi
+    {"BD", 1U, AsrSchool::Hanafi},
+    {"BH", 8U, AsrSchool::Standard},   // Gulf
+    {"CA", 2U, AsrSchool::Standard},   // ISNA
+    {"DZ", 19U, AsrSchool::Standard},  // Algeria
+    {"EG", 5U, AsrSchool::Standard},   // Egyptian General Authority of Survey
+    {"FR", 12U, AsrSchool::Standard},  // UOIF
+    {"ID", 20U, AsrSchool::Standard},  // KEMENAG
+    {"IN", 1U, AsrSchool::Hanafi},
+    {"IR", 7U, AsrSchool::Standard},   // Tehran
+    {"JO", 23U, AsrSchool::Standard},  // Jordan
+    {"KW", 9U, AsrSchool::Standard},   // Kuwait
+    {"MA", 21U, AsrSchool::Standard},  // Morocco
+    {"MY", 17U, AsrSchool::Standard},  // JAKIM
+    {"OM", 8U, AsrSchool::Standard},
+    {"PK", 1U, AsrSchool::Hanafi},     // University of Islamic Sciences, Karachi
+    {"PT", 22U, AsrSchool::Standard},  // Portugal
+    {"QA", 10U, AsrSchool::Standard},  // Qatar
+    {"RU", 14U, AsrSchool::Standard},  // Spiritual Administration of Muslims of Russia
+    {"SA", 4U, AsrSchool::Standard},   // Umm al-Qura
+    {"SG", 11U, AsrSchool::Standard},  // MUIS
+    {"TN", 18U, AsrSchool::Standard},  // Tunisia
+    {"TR", 13U, AsrSchool::Standard},  // Diyanet
+    {"US", 2U, AsrSchool::Standard},   // ISNA
+};
+
 bool in_range(uint16_t value, uint16_t low, uint16_t high)
 {
     return value >= low && value <= high;
@@ -61,6 +96,24 @@ bool prayer_settings_valid(const PrayerSettings &settings)
                     kMinimumTwilightAngleTenths, kMaximumTwilightAngleTenths) &&
            in_range(settings.custom_isha_interval_minutes,
                     kMinimumIshaIntervalMinutes, kMaximumIshaIntervalMinutes);
+}
+
+RegionalConvention prayer_convention_for_country(const char *country)
+{
+    RegionalConvention result{};
+    if (!country || !country[0] || !country[1] || country[2]) return result;
+    char code[3] = {country[0], country[1], 0};
+    for (char &c : code) {
+        if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+    }
+    for (const CountryConvention &entry : kCountryConventions) {
+        if (entry.country[0] == code[0] && entry.country[1] == code[1]) {
+            result.method = entry.method;
+            result.asr = entry.asr;
+            break;
+        }
+    }
+    return result;
 }
 
 size_t prayer_method_count()

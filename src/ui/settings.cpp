@@ -37,7 +37,9 @@ Stepper steppers[kMaxSteppers];
 int stepper_count;
 
 struct Widgets {
-    lv_obj_t *lat, *lon, *zone, *rule;
+    lv_obj_t *lat, *lon, *rule;
+    lv_obj_t *coords, *place_title, *place_detail, *detect_status, *search, *zone_list, *rule_box;
+    lv_obj_t *networks, *wifi_status, *join_status, *join_button;
     lv_obj_t *day, *month, *year, *hour, *minute, *period;
     lv_obj_t *method, *asr, *high_lat, *qiyam;
     Stepper *fajr_angle, *isha_angle, *interval, *offsets[kPrayerAdjustmentCount];
@@ -355,7 +357,9 @@ void build_menu(lv_obj_t *body)
     const Preferences &p = state.prefs;
     char language[40];
     language_name(p.locale, language, sizeof(language));
-    const char *zone = p.zone == custom_zone ? t(Text::CustomZone) : (p.zone < zone_count ? zones[p.zone].name : "");
+    const char *zone = p.place[0] ? p.place : (p.zone[0] ? p.zone : t(Text::CustomZone));
+    const WifiInfo &wifi = state.wifi;
+    const char *network = wifi.state == WifiState::Connected ? wifi.ssid : t(Text::NotConnected);
     const Text themes[] = {Text::ThemeAuto, Text::ThemeDark, Text::ThemeLight};
     char version[48];
     snprintf(version, sizeof(version), "%s %s", t(Text::Firmware), esp_app_get_description()->version);
@@ -372,7 +376,7 @@ void build_menu(lv_obj_t *body)
         {LV_SYMBOL_BARS, Page::Adjustments, nullptr},
         {LV_SYMBOL_BELL, Page::Alerts, nullptr},
         {LV_SYMBOL_IMAGE, Page::Display, t(themes[p.theme < 3 ? p.theme : 0])},
-        {LV_SYMBOL_WIFI, Page::Wifi, p.wifi ? t(state.online ? Text::Online : Text::Offline) : nullptr},
+        {LV_SYMBOL_WIFI, Page::Wifi, p.wifi ? network : t(Text::Offline)},
         {LV_SYMBOL_SETTINGS, Page::Device, version},
     };
     lv_obj_set_style_pad_row(body, 8, 0);
@@ -413,86 +417,362 @@ void build_language(lv_obj_t *body)
 // ---------------------------------------------------------------------------
 // Location and time zone
 // ---------------------------------------------------------------------------
-void zone_changed(lv_event_t *)
+// Where the draft position came from. Detection fills position, place, zone
+// and (in setup) the regional calculation method; a zone chosen in setup
+// supplies its reference city while nothing better is known.
+enum class Source : uint8_t { None, Zone, Detected, Manual };
+Source position_source;
+bool zone_touched;      // The user picked the zone in this setup
+bool method_touched;    // The user confirmed the prayer page in this setup
+bool coords_open;       // Coordinate fields are shown
+bool detect_requested;  // Waiting for a lookup this page asked for
+bool detect_forced;     // The user pressed Detect: the result replaces position and zone
+bool detect_failed;
+uint8_t detect_base;    // LocateInfo::generation when the lookup was asked for
+uint32_t detect_ms;
+constexpr uint32_t kDetectTimeoutMs = 30000;
+constexpr size_t kZoneRows = 24;  // Bounds the widgets of the zone list
+
+// Copies at most size - 1 bytes without cutting a UTF-8 character.
+void copy_text(char *out, size_t size, const char *in)
 {
-    const bool custom = lv_dropdown_get_selected(w.zone) == zone_count + 1;
-    lv_obj_set_hidden(w.rule, !custom);
+    const size_t length = std::strlen(in);
+    size_t n = length < size - 1 ? length : size - 1;
+    while (n > 0 && n < length && (static_cast<unsigned char>(in[n]) & 0xC0) == 0x80) --n;
+    std::memcpy(out, in, n);
+    out[n] = 0;
 }
 
-void suggest_clicked(lv_event_t *)
+bool position_known()
 {
-    double lat = 0;
-    double lon = 0;
-    int index = -1;
-    if (parse_number(w.lat, -90, 90, lat) && parse_number(w.lon, -180, 180, lon)) index = suggested_zone(lat, lon);
-    if (index >= 0) {
-        lv_dropdown_set_selected(w.zone, unsigned(index) + 1);
-        zone_changed(nullptr);
-    } else {
-        toast(Text::NoSuggestion, true);
+    return draft.prefs.prayer.latitude != 0.0 || draft.prefs.prayer.longitude != 0.0;
+}
+
+void coordinates_text(char *out, size_t size)
+{
+    snprintf(out, size, "%.4f, %.4f", draft.prefs.prayer.latitude, draft.prefs.prayer.longitude);
+}
+
+// "Berlin, DE", the coordinates, or "Not set".
+void place_text(char *out, size_t size)
+{
+    if (draft.prefs.place[0]) snprintf(out, size, "%s", draft.prefs.place);
+    else if (position_known()) coordinates_text(out, size);
+    else snprintf(out, size, "%s", t(Text::NotSet));
+}
+
+void set_place(const char *city, const char *country)
+{
+    char label[kPlaceCapacity + 8];
+    snprintf(label, sizeof(label), city[0] && country[0] ? "%s, %s" : "%s%s", city, country);
+    copy_text(draft.prefs.place, sizeof(draft.prefs.place), label);
+}
+
+void apply_convention(const char *country)
+{
+    if (!wizard || method_touched || !country[0]) return;
+    const RegionalConvention convention = prayer_convention_for_country(country);
+    draft.prefs.prayer.calculation_method = convention.method;
+    draft.prefs.prayer.asr_school = convention.asr;
+}
+
+void select_zone(const Zone &zone)
+{
+    snprintf(draft.prefs.zone, sizeof(draft.prefs.zone), "%s", zone.name);
+    std::memset(draft.prefs.zone_rule, 0, sizeof(draft.prefs.zone_rule));
+}
+
+// A detected place sets position, label and zone, and in setup the method.
+// Automatic detection in setup keeps what the user entered or picked; a press
+// of Detect replaces both. An unknown zone (UTC) never replaces a known one.
+void apply_detection(const LocateInfo &found)
+{
+    if (detect_forced || position_source != Source::Manual) {
+        draft.prefs.prayer.latitude = found.place.latitude;
+        draft.prefs.prayer.longitude = found.place.longitude;
+        const char *country = found.place.country;
+        char city[kPlaceCapacity];
+        if (found.place.city[0]) snprintf(city, sizeof(city), "%s", found.place.city);
+        else zone_city(zones[found.zone].name, city, sizeof(city));
+        set_place(city, country);
+        position_source = Source::Detected;
     }
+    if (found.zone > 0 && found.zone < zone_count && (detect_forced || !zone_touched)) select_zone(zones[found.zone]);
+    apply_convention(found.place.country[0] ? found.place.country : zones[found.zone % zone_count].country);
+}
+
+// Without a detected or entered position, setup uses the zone's reference city.
+void apply_zone_position(const Zone &zone)
+{
+    if (!wizard || position_source == Source::Detected || position_source == Source::Manual) return;
+    if (!std::isfinite(zone.latitude)) return;  // UTC: the position stays unknown
+    draft.prefs.prayer.latitude = zone.latitude;
+    draft.prefs.prayer.longitude = zone.longitude;
+    char city[kPlaceCapacity];
+    zone_city(zone.name, city, sizeof(city));
+    set_place(city, zone.country);
+    position_source = Source::Zone;
+    apply_convention(zone.country);
+}
+
+void request_detection(bool forced)
+{
+    detect_failed = false;
+    if (!state.online || state.locate.state == LocateState::Disabled) return;
+    post(Request::Locate);
+    detect_requested = true;
+    detect_forced = forced;
+    detect_base = state.locate.generation;
+    detect_ms = lv_tick_get();
+}
+
+// Returns true when a lookup this page asked for has just finished.
+bool detection_finished()
+{
+    if (!detect_requested) return false;
+    const LocateInfo &found = state.locate;
+    if (found.generation != detect_base && found.state != LocateState::Busy) {
+        detect_requested = false;
+        detect_failed = found.state != LocateState::Done;
+        if (!detect_failed) apply_detection(found);
+        detect_forced = false;
+        return true;
+    }
+    if (lv_tick_elaps(detect_ms) > kDetectTimeoutMs) {
+        detect_requested = detect_forced = false;
+        detect_failed = true;
+        return true;
+    }
+    return false;
+}
+
+void toggle_coordinates(lv_event_t *)
+{
+    coords_open = !coords_open;
+    lv_obj_set_hidden(w.coords, !coords_open);
+}
+
+void detect_clicked(lv_event_t *)
+{
+    if (detect_requested) return;
+    request_detection(true);
+    if (!w.detect_status) return;
+    set_text(w.detect_status, t(detect_requested ? Text::Detecting : Text::DetectNeedsWifi));
+    lv_obj_set_hidden(w.detect_status, false);
+}
+
+Text collect_location();
+
+void open_zone(lv_event_t *)
+{
+    collect_location();  // Keep valid coordinate edits; the zone page returns here
+    show(Page::Zone);
 }
 
 void build_location(lv_obj_t *body)
 {
     const Preferences &p = draft.prefs;
-    const bool known = p.configured || draft.prefs.prayer.latitude != 0.0 || draft.prefs.prayer.longitude != 0.0;
     lv_obj_t *box = card(body);
-    char value[24] = "";
-    if (known) snprintf(value, sizeof(value), "%.4f", p.prayer.latitude);
-    w.lat = field(box, t(Text::Latitude), value, 12, true, "52.5200");
-    if (known) snprintf(value, sizeof(value), "%.4f", p.prayer.longitude);
-    w.lon = field(box, t(Text::Longitude), value, 12, true, "13.4050");
-
-    lv_obj_t *zone_box = card(body);
-    text(zone_box, t(Text::Zone), &style_muted);
-    static char options[2048];
-    snprintf(options, sizeof(options), "%s", t(Text::ChooseZone));
-    for (unsigned i = 0; i < zone_count; ++i) {
-        const size_t used = std::strlen(options);
-        snprintf(options + used, sizeof(options) - used, "\n%s", zones[i].name);
+    char value[64];
+    place_text(value, sizeof(value));
+    w.place_title = wrapped_text(box, value, &style_heading);
+    if (position_known() && p.place[0]) {
+        coordinates_text(value, sizeof(value));
+        w.place_detail = text(box, value, &style_muted);
+        lv_obj_set_style_base_dir(w.place_detail, LV_BASE_DIR_LTR, 0);
     }
-    const size_t used = std::strlen(options);
-    snprintf(options + used, sizeof(options) - used, "\n%s", t(Text::CustomZone));
-    unsigned selected = 0;
-    if (p.configured || p.zone != 0) selected = p.zone == custom_zone ? zone_count + 1 : p.zone + 1u;
-    w.zone = dropdown(zone_box, options, selected);
-    lv_obj_add_event_cb(w.zone, zone_changed, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_t *suggest = button(zone_box, t(Text::Suggest), suggest_clicked, nullptr, &style_button_secondary);
-    lv_obj_set_width(suggest, lv_pct(100));
-    w.rule = lv_textarea_create(zone_box);
-    lv_textarea_set_one_line(w.rule, true);
-    lv_textarea_set_max_length(w.rule, kZoneRuleCapacity - 1);
-    lv_textarea_set_text(w.rule, p.zone == custom_zone ? p.zone_rule : "");
-    lv_textarea_set_placeholder_text(w.rule, "CET-1CEST,M3.5.0,M10.5.0/3");
-    lv_obj_set_width(w.rule, lv_pct(100));
-    lv_obj_add_style(w.rule, &style_input, LV_PART_MAIN);
-    attach_keyboard(w.rule, false);
-    zone_changed(nullptr);
+    if (state.locate.state != LocateState::Disabled) {
+        lv_obj_t *detect = button(box, t(Text::DetectLocation), detect_clicked, nullptr, &style_button_secondary);
+        lv_obj_set_width(detect, lv_pct(100));
+        w.detect_status = wrapped_text(box, "", &style_muted);
+        const Text note = detect_requested ? Text::Detecting : Text::LocationNotFound;
+        set_text(w.detect_status, t(note));
+        lv_obj_set_hidden(w.detect_status, !detect_requested && !detect_failed);
+    }
+    lv_obj_t *enter = button(box, t(Text::EnterCoordinates), toggle_coordinates, nullptr, &style_button_secondary);
+    lv_obj_set_width(enter, lv_pct(100));
+    if (wizard && !position_known()) coords_open = true;
+    w.coords = column(box, 4);
+    lv_obj_set_width(w.coords, lv_pct(100));
+    value[0] = 0;
+    if (position_known()) snprintf(value, sizeof(value), "%.4f", p.prayer.latitude);
+    w.lat = field(w.coords, t(Text::Latitude), value, 12, true, "52.5200");
+    if (position_known()) snprintf(value, sizeof(value), "%.4f", p.prayer.longitude);
+    w.lon = field(w.coords, t(Text::Longitude), value, 12, true, "13.4050");
+    lv_obj_set_hidden(w.coords, !coords_open);
+
+    section(body, Text::Zone);
+    const Zone *zone = zone_find(p.zone);
+    char city[kZoneNameCapacity];
+    zone_city(zone ? zone->name : "", city, sizeof(city));
+    lv_obj_t *entry = list_row(body, LV_SYMBOL_LIST, zone ? city : t(Text::CustomZone), zone ? zone->name : p.zone_rule,
+                               open_zone, nullptr);
+    text(entry, locale_rtl(draft.prefs.locale) ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT, &style_muted);
+    if (zone && zone->irregular) {
+        lv_obj_t *note = wrapped_text(body, t(Text::IrregularZone), &style_muted);
+        lv_obj_set_style_text_color(note, palette.danger, 0);
+    }
 }
 
 Text collect_location()
 {
-    Preferences &p = draft.prefs;
+    if (!coords_open || !w.lat) return Text::Count;
     double lat = 0;
     double lon = 0;
     if (!parse_number(w.lat, -90, 90, lat) || !parse_number(w.lon, -180, 180, lon)) return Text::Invalid;
-    const unsigned selected = lv_dropdown_get_selected(w.zone);
-    if (selected == 0) return Text::ChooseZone;
-    if (selected == zone_count + 1) {
-        const char *rule = lv_textarea_get_text(w.rule);
-        if (std::strlen(rule) >= sizeof(p.zone_rule) || !valid_zone_rule(rule, sizeof(p.zone_rule))) {
-            return Text::Invalid;
-        }
-        p.zone = uint8_t(custom_zone);
-        snprintf(p.zone_rule, sizeof(p.zone_rule), "%s", rule);
-    } else {
-        p.zone = uint8_t(selected - 1);
-        std::memset(p.zone_rule, 0, sizeof(p.zone_rule));
+    PrayerSettings &prayer = draft.prefs.prayer;
+    // The fields show four decimals; an untouched field keeps full precision.
+    if (std::fabs(lat - prayer.latitude) > 0.00005 || std::fabs(lon - prayer.longitude) > 0.00005) {
+        prayer.latitude = lat;
+        prayer.longitude = lon;
+        draft.prefs.place[0] = 0;
+        position_source = Source::Manual;
     }
-    p.prayer.latitude = lat;
-    p.prayer.longitude = lon;
     return Text::Count;
+}
+
+void refresh_location()
+{
+    if (detection_finished()) {
+        if (detect_failed) toast(Text::LocationNotFound, true);
+        show(Page::Location);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Time zone search
+// ---------------------------------------------------------------------------
+void leave_zone_page() { show(wizard ? Page::Summary : Page::Location); }
+
+void zone_clicked(lv_event_t *event)
+{
+    const auto index = unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+    if (index >= zone_count) return;
+    select_zone(zones[index]);
+    zone_touched = true;
+    apply_zone_position(zones[index]);
+    leave_zone_page();
+}
+
+void zone_row(unsigned index)
+{
+    const Zone &zone = zones[index];
+    char city[kZoneNameCapacity];
+    zone_city(zone.name, city, sizeof(city));
+    const bool chosen = std::strcmp(draft.prefs.zone, zone.name) == 0;
+    lv_obj_t *item = list_row(w.zone_list, chosen ? LV_SYMBOL_OK : "", city, index ? zone.name : nullptr, zone_clicked,
+                              reinterpret_cast<void *>(uintptr_t(index)));
+    if (zone.country[0]) lv_obj_set_style_base_dir(text(item, zone.country, &style_muted), LV_BASE_DIR_LTR, 0);
+    if (chosen) lv_obj_add_style(item, &style_current, LV_PART_MAIN);
+}
+
+// Suggestions without a query: the current zone, the nearest zones (or the
+// zones of the current zone's country) and UTC.
+size_t suggested_zones(uint16_t *out, size_t capacity)
+{
+    size_t count = 0;
+    auto add = [&](unsigned index) {
+        for (size_t i = 0; i < count; ++i) {
+            if (out[i] == index) return;
+        }
+        if (count < capacity) out[count++] = uint16_t(index);
+    };
+    const Zone *current = zone_find(draft.prefs.zone);
+    if (current && current != zones) add(unsigned(current - zones));
+    constexpr size_t kNearby = 6;
+    if (position_known()) {
+        const double lat = draft.prefs.prayer.latitude;
+        const double lon = draft.prefs.prayer.longitude;
+        double limit = -1;
+        for (size_t n = 0; n < kNearby; ++n) {
+            int best = -1;
+            double best_distance = 0;
+            for (unsigned i = 1; i < zone_count; ++i) {
+                const double d = distance_km(lat, lon, zones[i].latitude, zones[i].longitude);
+                if (d > limit && (best < 0 || d < best_distance)) {
+                    best = int(i);
+                    best_distance = d;
+                }
+            }
+            if (best < 0) break;
+            add(unsigned(best));
+            limit = best_distance;
+        }
+    } else if (current && current->country[0]) {
+        for (unsigned i = 1; i < zone_count && count < kNearby; ++i) {
+            if (std::strncmp(zones[i].country, current->country, 2) == 0) add(i);
+        }
+    }
+    add(0);
+    return count;
+}
+
+void fill_zones()
+{
+    lv_obj_clean(w.zone_list);
+    uint16_t indices[kZoneRows];
+    const char *query = lv_textarea_get_text(w.search);
+    size_t total = 0;
+    if (query[0]) {
+        total = zone_search(query, indices, kZoneRows);
+    } else {
+        text(w.zone_list, t(Text::Suggested), &style_muted);
+        total = suggested_zones(indices, kZoneRows);
+    }
+    const size_t shown = total < kZoneRows ? total : kZoneRows;
+    for (size_t i = 0; i < shown; ++i) zone_row(indices[i]);
+    if (total > shown) wrapped_text(w.zone_list, t(Text::MoreResults), &style_muted);
+    if (query[0] && total == 0) wrapped_text(w.zone_list, t(Text::NoMatches), &style_muted);
+}
+
+void zone_query_changed(lv_event_t *) { fill_zones(); }
+
+void toggle_rule(lv_event_t *) { lv_obj_set_hidden(w.rule_box, !lv_obj_is_hidden(w.rule_box)); }
+
+void use_rule(lv_event_t *)
+{
+    const char *rule = lv_textarea_get_text(w.rule);
+    if (std::strlen(rule) >= sizeof(draft.prefs.zone_rule) || !valid_zone_rule(rule, sizeof(draft.prefs.zone_rule))) {
+        toast(Text::Invalid, true);
+        return;
+    }
+    draft.prefs.zone[0] = 0;
+    snprintf(draft.prefs.zone_rule, sizeof(draft.prefs.zone_rule), "%s", rule);
+    zone_touched = true;
+    leave_zone_page();
+}
+
+void build_zone(lv_obj_t *body)
+{
+    lv_obj_set_style_pad_row(body, 8, 0);
+    w.search = lv_textarea_create(body);
+    lv_textarea_set_one_line(w.search, true);
+    lv_textarea_set_max_length(w.search, kZoneNameCapacity - 1);
+    lv_textarea_set_placeholder_text(w.search, t(Text::SearchZone));
+    lv_obj_set_width(w.search, lv_pct(100));
+    lv_obj_add_style(w.search, &style_input, LV_PART_MAIN);
+    lv_obj_set_style_border_color(w.search, palette.accent, LV_STATE_FOCUSED);
+    attach_keyboard(w.search, false);
+    lv_obj_add_event_cb(w.search, zone_query_changed, LV_EVENT_VALUE_CHANGED, nullptr);
+    w.zone_list = column(body, 8);
+    lv_obj_set_width(w.zone_list, lv_pct(100));
+    fill_zones();
+
+    const bool custom = !draft.prefs.zone[0];
+    lv_obj_t *expert = list_row(body, custom ? LV_SYMBOL_OK : "", t(Text::CustomZone), nullptr, toggle_rule, nullptr);
+    if (custom) lv_obj_add_style(expert, &style_current, LV_PART_MAIN);
+    w.rule_box = card(body);
+    w.rule = lv_textarea_create(w.rule_box);
+    lv_textarea_set_one_line(w.rule, true);
+    lv_textarea_set_max_length(w.rule, kZoneRuleCapacity - 1);
+    lv_textarea_set_text(w.rule, draft.prefs.zone_rule);
+    lv_textarea_set_placeholder_text(w.rule, "CET-1CEST,M3.5.0,M10.5.0/3");
+    lv_obj_set_width(w.rule, lv_pct(100));
+    lv_obj_add_style(w.rule, &style_input, LV_PART_MAIN);
+    attach_keyboard(w.rule, false);
+    lv_obj_t *use = button(w.rule_box, t(Text::Done), use_rule);
+    lv_obj_set_width(use, lv_pct(100));
+    lv_obj_set_hidden(w.rule_box, !custom);
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,36 +1336,339 @@ Text collect_display()
 }
 
 // ---------------------------------------------------------------------------
-// Wi-Fi
+// Wi-Fi: network list, joining and status
 // ---------------------------------------------------------------------------
-void build_wifi(lv_obj_t *body)
+constexpr uint32_t kRescanMs = 20000;  // Automatic rescan while the list is open
+Network shown_networks[kMaxNetworks];  // Rows of the list, stable while it is shown
+uint8_t shown_count;
+uint32_t network_signature;  // State the list was built from
+uint32_t scan_requested_ms;
+bool scan_requested;
+bool wifi_built_on, wifi_built_connected;
+char join_ssid[33];  // Network being joined
+bool join_hidden;    // The join page asks for the network name
+bool join_sent;      // A join request was sent; its outcome is pending
+bool join_counted;   // join_base holds the count of joins when the request completed
+uint8_t join_base;
+
+Text error_text(WifiError error)
 {
-    lv_obj_t *status = card(body);
-    w.network = text(status, "");
-    lv_obj_t *source = wrapped_text(status, time_source_text(state.time_source), &style_muted);
-    (void)source;
-    w.wifi = switch_row(body, t(Text::WifiEnable), draft.prefs.wifi);
-    lv_obj_t *box = card(body);
-    w.ssid = field(box, t(Text::SSID), draft.credentials.ssid, 32, false);
-    w.password = field(box, t(Text::Password), draft.credentials.password, 63, false);
-    lv_textarea_set_password_mode(w.password, true);
-    lv_textarea_set_password_show_time(w.password, 0);
-    wrapped_text(body, t(Text::WifiHint), &style_muted);
+    switch (error) {
+    case WifiError::WrongPassword: return Text::WrongPassword;
+    case WifiError::NotFound: return Text::NetworkNotFound;
+    case WifiError::NoAddress: return Text::NoAddress;
+    case WifiError::Failed: return Text::ConnectFailed;
+    case WifiError::None: break;
+    }
+    return Text::NotConnected;
 }
 
-Text collect_wifi()
+Text reach_text(Reach reach)
 {
-    const char *ssid = lv_textarea_get_text(w.ssid);
-    const char *password = lv_textarea_get_text(w.password);
-    const bool enabled = checked(w.wifi);
-    if (std::strlen(ssid) > 32 || std::strlen(password) > 63 || (enabled && password[0] && std::strlen(password) < 8)) {
-        return Text::Invalid;
+    if (reach == Reach::Online) return Text::InternetOk;
+    if (reach == Reach::Offline) return Text::InternetNone;
+    return Text::InternetChecking;
+}
+
+bool current_network(const char *ssid) { return state.wifi.ssid[0] && std::strcmp(ssid, state.wifi.ssid) == 0; }
+
+// "Connected · Internet available", "Connecting…", an error or "Not connected".
+void connection_text(char *out, size_t size)
+{
+    const WifiInfo &wifi = state.wifi;
+    if (wifi.state == WifiState::Connected) snprintf(out, size, "%s · %s", t(Text::Online), t(reach_text(wifi.reach)));
+    else if (wifi.state == WifiState::Connecting) snprintf(out, size, "%s", t(Text::Connecting));
+    else snprintf(out, size, "%s", t(error_text(wifi.error)));
+}
+
+void request_scan()
+{
+    post(Request::WifiScan);
+    scan_requested = true;
+    scan_requested_ms = lv_tick_get();
+}
+
+// Four bars from the signal strength in dBm.
+void signal_bars(lv_obj_t *parent, int8_t rssi)
+{
+    const int level = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : 1;
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, 28, 22);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_set_style_pad_column(box, 2, 0);
+    lv_obj_set_style_base_dir(box, LV_BASE_DIR_LTR, 0);
+    lv_obj_set_clickable(box, false);
+    lv_obj_set_scrollable(box, false);
+    for (int i = 0; i < 4; ++i) {
+        lv_obj_t *bar = lv_obj_create(box);
+        lv_obj_remove_style_all(bar);
+        lv_obj_set_size(bar, 4, 6 + i * 5);
+        lv_obj_set_style_radius(bar, 1, 0);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(bar, i < level ? palette.accent : palette.surface_alt, 0);
+        lv_obj_set_clickable(bar, false);
     }
-    if (enabled && !ssid[0] && !state.online) return Text::WifiError;
-    draft.prefs.wifi = enabled;
+}
+
+uint32_t list_signature()
+{
+    const WifiInfo &wifi = state.wifi;
+    return uint32_t(wifi.scans) | uint32_t(wifi.state) << 8 | uint32_t(wifi.error) << 12 |
+           uint32_t(wifi.reach) << 16 | uint32_t(wifi.scanning) << 20 | uint32_t(uint8_t(wifi.ssid[0])) << 24;
+}
+
+void open_join(const char *ssid, bool hidden)
+{
+    snprintf(join_ssid, sizeof(join_ssid), "%s", ssid);
+    join_hidden = hidden;
+    show(Page::WifiJoin);
+}
+
+bool start_join(const char *ssid, const char *password)
+{
+    std::memset(&draft.credentials, 0, sizeof(draft.credentials));
     snprintf(draft.credentials.ssid, sizeof(draft.credentials.ssid), "%s", ssid);
     snprintf(draft.credentials.password, sizeof(draft.credentials.password), "%s", password);
-    return Text::Count;
+    if (!send(Request::WifiConnect)) return false;  // send() wipes the draft credentials
+    snprintf(join_ssid, sizeof(join_ssid), "%s", ssid);
+    join_sent = true;
+    join_counted = false;
+    return true;
+}
+
+void network_clicked(lv_event_t *event)
+{
+    const auto index = size_t(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+    if (index >= shown_count || busy()) return;
+    const Network &network = shown_networks[index];
+    if (current_network(network.ssid) && state.wifi.state != WifiState::Idle) return;
+    if (network.secure) open_join(network.ssid, false);
+    else start_join(network.ssid, "");
+}
+
+void other_network_clicked(lv_event_t *) { open_join("", true); }
+
+void fill_networks()
+{
+    lv_obj_clean(w.networks);
+    network_signature = list_signature();
+    const WifiInfo &wifi = state.wifi;
+    shown_count = 0;
+    // The configured network first, even when this scan did not list it.
+    if (wifi.ssid[0]) {
+        Network &first = shown_networks[shown_count++];
+        first = {};
+        snprintf(first.ssid, sizeof(first.ssid), "%s", wifi.ssid);
+        first.secure = true;
+        first.rssi = wifi.rssi;
+        for (uint8_t i = 0; i < wifi.count; ++i) {
+            if (current_network(wifi.networks[i].ssid)) first = wifi.networks[i];
+        }
+    }
+    for (uint8_t i = 0; i < wifi.count && shown_count < kMaxNetworks; ++i) {
+        if (!current_network(wifi.networks[i].ssid)) shown_networks[shown_count++] = wifi.networks[i];
+    }
+    if (!shown_count) {
+        const bool searching = wifi.scanning || !wifi.scans;
+        wrapped_text(w.networks, t(searching ? Text::Scanning : Text::NoNetworks), &style_muted);
+    }
+    for (uint8_t i = 0; i < shown_count; ++i) {
+        const Network &network = shown_networks[i];
+        const bool current = current_network(network.ssid);
+        char status[96];
+        if (current) connection_text(status, sizeof(status));
+        else snprintf(status, sizeof(status), "%s", t(network.secure ? Text::Secured : Text::OpenNetwork));
+        lv_obj_t *item = list_row(w.networks, LV_SYMBOL_WIFI, network.ssid, status, network_clicked,
+                                  reinterpret_cast<void *>(uintptr_t(i)));
+        if (network.rssi) signal_bars(item, network.rssi);
+        if (current) {
+            lv_obj_add_style(item, &style_current, LV_PART_MAIN);
+            if (wifi.state == WifiState::Idle && wifi.error != WifiError::None) {
+                lv_obj_set_style_text_color(lv_obj_get_child(lv_obj_get_child(item, 1), 1), palette.danger, 0);
+            }
+        }
+    }
+    list_row(w.networks, LV_SYMBOL_PLUS, t(Text::OtherNetwork), nullptr, other_network_clicked, nullptr);
+}
+
+void wifi_toggled(lv_event_t *event)
+{
+    lv_obj_t *toggle = lv_event_get_target_obj(event);
+    if (!send(Request::WifiEnable, 0, checked(toggle))) {
+        // Busy: show the unchanged state again.
+        if (state.prefs.wifi) lv_obj_add_state(toggle, LV_STATE_CHECKED);
+        else lv_obj_remove_state(toggle, LV_STATE_CHECKED);
+    }
+}
+
+void rescan_clicked(lv_event_t *) { request_scan(); }
+void forget_clicked(lv_event_t *) { send(Request::WifiForget); }
+
+void build_wifi(lv_obj_t *body)
+{
+    const bool on = wizard || state.prefs.wifi;
+    wifi_built_on = on;
+    wifi_built_connected = state.wifi.state == WifiState::Connected;
+    lv_obj_set_style_pad_row(body, 8, 0);
+    if (wizard) {
+        text(body, t(Text::JoinWifi), &style_heading);
+    } else {
+        lv_obj_t *toggle = switch_row(body, t(Text::WifiEnable), on);
+        lv_obj_add_event_cb(toggle, wifi_toggled, LV_EVENT_VALUE_CHANGED, nullptr);
+        if (!on) {
+            wrapped_text(body, t(Text::WifiOffHint), &style_muted);
+            return;
+        }
+        w.wifi_status = wrapped_text(body, "", &style_muted);
+    }
+    lv_obj_t *head = row(body, 8);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    text(head, t(Text::Networks), &style_muted);
+    icon_button(head, LV_SYMBOL_REFRESH, rescan_clicked);
+    w.networks = column(body, 8);
+    lv_obj_set_width(w.networks, lv_pct(100));
+    fill_networks();
+    if (!wizard && state.wifi.ssid[0]) {
+        lv_obj_t *forget = button(body, t(Text::ForgetNetwork), forget_clicked, nullptr, &style_button_secondary);
+        lv_obj_set_width(forget, lv_pct(100));
+    }
+    // Below the list, so the networks are visible without scrolling.
+    if (wizard) wrapped_text(body, t(Text::WifiSetupHint), &style_muted);
+    if (state.wifi_saved) wrapped_text(body, t(Text::SavedSecurely), &style_muted);
+    else if (!state.wifi_persistent) wrapped_text(body, t(Text::SavedUntilRestart), &style_muted);
+    if (!scan_requested || lv_tick_elaps(scan_requested_ms) > 5000) request_scan();
+}
+
+// Finishes a join: success leaves the page (setup continues to the summary),
+// a failure explains itself. Runs on the list and on the join page.
+bool check_join()
+{
+    if (!join_sent || busy()) return false;
+    const WifiInfo &wifi = state.wifi;
+    // The first snapshot after the request completed gives the reference: the
+    // station counts the join only when it ends.
+    if (!join_counted) {
+        join_counted = true;
+        join_base = wifi.joins;
+        return false;
+    }
+    if (wifi.joins == join_base) {
+        // Abandoned: Wi-Fi turned off or the network forgotten.
+        if (wifi.state == WifiState::Off || (wifi.state == WifiState::Idle && !wifi.ssid[0])) join_sent = false;
+        return false;
+    }
+    join_sent = false;
+    if (wifi.join_error == WifiError::None) {
+        toast(Text::Online);
+        if (wizard) wizard_goto(Page::Summary);
+        else show(Page::Wifi);
+        return true;
+    }
+    // A failed join may have returned to the previous network.
+    if (page == Page::WifiJoin && w.join_status) {
+        set_text(w.join_status, t(error_text(wifi.join_error)));
+        lv_obj_set_style_text_color(w.join_status, palette.danger, 0);
+        lv_obj_remove_state(w.join_button, LV_STATE_DISABLED);
+    } else {
+        toast(error_text(wifi.join_error), true);
+    }
+    return false;
+}
+
+void refresh_wifi()
+{
+    if (check_join() || page != Page::Wifi) return;
+    const bool on = wizard || state.prefs.wifi;
+    const bool connected = state.wifi.state == WifiState::Connected;
+    // The switch, the forget action and the setup footer follow the state.
+    if (on != wifi_built_on || connected != wifi_built_connected) {
+        show(Page::Wifi);
+        return;
+    }
+    if (!on) return;
+    if (w.wifi_status) {
+        char status[96];
+        connection_text(status, sizeof(status));
+        set_text(w.wifi_status, status);
+    }
+    if (list_signature() != network_signature) fill_networks();
+    if (!state.wifi.scanning && lv_tick_elaps(scan_requested_ms) > kRescanMs) request_scan();
+}
+
+void toggle_password(lv_event_t *event)
+{
+    const bool hidden = lv_textarea_get_password_mode(w.password);
+    lv_textarea_set_password_mode(w.password, !hidden);
+    lv_obj_t *icon = lv_obj_get_child(lv_event_get_current_target_obj(event), 0);
+    if (icon) lv_label_set_text(icon, hidden ? LV_SYMBOL_EYE_CLOSE : LV_SYMBOL_EYE_OPEN);
+}
+
+bool hex_key(const char *text)
+{
+    for (; *text; ++text) {
+        const char c = *text;
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
+    return true;
+}
+
+void join_clicked(lv_event_t *)
+{
+    if (join_sent) return;
+    const char *ssid = join_hidden ? lv_textarea_get_text(w.ssid) : join_ssid;
+    const char *password = lv_textarea_get_text(w.password);
+    const size_t ssid_length = std::strlen(ssid);
+    const size_t length = std::strlen(password);
+    if (!ssid_length || ssid_length > 32) {
+        toast(Text::Invalid, true);
+        return;
+    }
+    // WPA2/WPA3 personal: 8-63 characters, or a 64-digit hexadecimal key.
+    // Only a hidden network may be open.
+    if ((length || !join_hidden) && (length < 8 || length > 64 || (length == 64 && !hex_key(password)))) {
+        toast(Text::PasswordShort, true);
+        return;
+    }
+    if (!start_join(ssid, password)) return;
+    set_text(w.join_status, t(Text::Connecting));
+    lv_obj_set_style_text_color(w.join_status, palette.muted, 0);
+    lv_obj_set_hidden(w.join_status, false);
+    lv_obj_add_state(w.join_button, LV_STATE_DISABLED);
+}
+
+void build_join(lv_obj_t *body)
+{
+    lv_obj_t *box = card(body);
+    if (join_hidden) {
+        w.ssid = field(box, t(Text::SSID), join_ssid, 32, false);
+    } else {
+        lv_obj_t *name = text(box, join_ssid, &style_heading);
+        lv_obj_set_width(name, lv_pct(100));
+        lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+        text(box, t(Text::Secured), &style_muted);
+    }
+    text(box, t(Text::Password), &style_muted);
+    lv_obj_t *line = row(box, 8);
+    w.password = lv_textarea_create(line);
+    lv_textarea_set_one_line(w.password, true);
+    lv_textarea_set_max_length(w.password, 64);
+    lv_textarea_set_password_mode(w.password, true);
+    lv_textarea_set_password_show_time(w.password, 0);
+    lv_obj_set_flex_grow(w.password, 1);
+    lv_obj_add_style(w.password, &style_input, LV_PART_MAIN);
+    lv_obj_set_style_border_color(w.password, palette.accent, LV_STATE_FOCUSED);
+    attach_keyboard(w.password, false);
+    lv_obj_add_event_cb(w.password, join_clicked, LV_EVENT_READY, nullptr);
+    icon_button(line, LV_SYMBOL_EYE_OPEN, toggle_password);
+    w.join_status = wrapped_text(body, "", &style_muted);
+    lv_obj_set_hidden(w.join_status, !join_sent);
+    if (join_sent) set_text(w.join_status, t(Text::Connecting));
+    w.join_button = button(body, t(Text::Connect), join_clicked);
+    lv_obj_set_width(w.join_button, lv_pct(100));
+    if (join_sent) lv_obj_add_state(w.join_button, LV_STATE_DISABLED);
+    show_keyboard(join_hidden ? w.ssid : w.password, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -1224,6 +1807,83 @@ void refresh_format()
     }
 }
 
+// ---------------------------------------------------------------------------
+// Setup summary: detected or chosen values, each opening its page
+// ---------------------------------------------------------------------------
+uint32_t summary_signature;
+bool summary_detected;  // Detection was started once in this setup
+
+uint32_t summary_state()
+{
+    return uint32_t(state.clock_ok) | uint32_t(state.time_source) << 1 | uint32_t(state.online) << 4 |
+           uint32_t(state.wifi.reach) << 5 | uint32_t(state.locate.state) << 8 | uint32_t(detect_requested) << 12;
+}
+
+void open_from_summary(lv_event_t *event)
+{
+    show(static_cast<Page>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event))));
+}
+
+void summary_row(lv_obj_t *body, const char *icon, Text title, const char *value, Page target, bool attention)
+{
+    void *page_data = reinterpret_cast<void *>(uintptr_t(target));
+    lv_obj_t *item = list_row(body, icon, t(title), value, open_from_summary, page_data);
+    text(item, locale_rtl(draft.prefs.locale) ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT, &style_muted);
+    if (attention) lv_obj_set_style_text_color(lv_obj_get_child(lv_obj_get_child(item, 1), 1), palette.danger, 0);
+}
+
+void build_summary(lv_obj_t *body)
+{
+    // Detect once per setup as soon as the device is online.
+    if (!summary_detected && state.online && position_source != Source::Manual) {
+        summary_detected = true;
+        request_detection(false);
+    }
+    summary_signature = summary_state();
+    lv_obj_set_style_pad_row(body, 8, 0);
+    text(body, t(Text::AlmostDone), &style_heading);
+    wrapped_text(body, t(Text::ReviewHint), &style_muted);
+
+    char value[96];
+    bool attention = false;
+    if (detect_requested) {
+        snprintf(value, sizeof(value), "%s", t(Text::Detecting));
+    } else if (position_known()) {
+        place_text(value, sizeof(value));
+    } else {
+        snprintf(value, sizeof(value), "%s", t(detect_failed ? Text::LocationNotFound : Text::NotSet));
+        attention = true;
+    }
+    summary_row(body, LV_SYMBOL_GPS, Text::Location, value, Page::Location, attention);
+
+    const Zone *zone = zone_find(draft.prefs.zone);
+    summary_row(body, LV_SYMBOL_LIST, Text::Zone, zone ? zone->name : t(Text::CustomZone), Page::Zone,
+                zone && zone->irregular);
+
+    attention = false;
+    if (draft.manual) {
+        snprintf(value, sizeof(value), "%s", t(Text::TimeManual));
+    } else if (state.clock_ok) {
+        snprintf(value, sizeof(value), "%s", time_source_text(state.time_source));
+    } else if (state.online && state.wifi.reach != Reach::Offline) {
+        snprintf(value, sizeof(value), "%s", t(Text::WaitingTime));
+    } else {
+        snprintf(value, sizeof(value), "%s", t(Text::SetClock));
+        attention = true;
+    }
+    summary_row(body, LV_SYMBOL_LOOP, Text::DateTime, value, Page::DateTime, attention);
+
+    const PrayerSettings &prayer = draft.prefs.prayer;
+    snprintf(value, sizeof(value), "%s · %s %s", method_name(prayer.calculation_method), t(Text::Asr),
+             t(prayer.asr_school == AsrSchool::Hanafi ? Text::Hanafi : Text::Standard));
+    summary_row(body, LV_SYMBOL_BARS, Text::Method, value, Page::Prayer, false);
+}
+
+void refresh_summary()
+{
+    if (detection_finished() || summary_state() != summary_signature) show(Page::Summary);
+}
+
 }  // namespace
 
 Text page_title(Page target)
@@ -1243,14 +1903,25 @@ Text page_title(Page target)
     case Page::Reset: return Text::Reset;
     case Page::Format: return Text::FormatCard;
     case Page::Adhan: return picker_fajr ? Text::FajrAdhan : Text::Adhan;
+    case Page::WifiJoin: return join_hidden ? Text::OtherNetwork : Text::JoinWifi;
+    case Page::Zone: return Text::Zone;
+    case Page::Summary: return Text::Setup;
     }
     return Text::Settings;
 }
 
 bool page_is_editor(Page target)
 {
-    return target != Page::Home && target != Page::Menu && target != Page::Device && target != Page::Reset &&
-           target != Page::Format && target != Page::Adhan;
+    switch (target) {
+    case Page::Location:
+    case Page::DateTime:
+    case Page::Prayer:
+    case Page::Adjustments:
+    case Page::Alerts:
+    case Page::Display:
+    case Page::Language: return true;
+    default: return false;  // Menus, actions, pickers and Wi-Fi (which acts at once)
+    }
 }
 
 bool settings_busy()
@@ -1285,8 +1956,27 @@ void settings_select_picker(bool fajr)
     preview_sent = preview_offline = false;
 }
 
+void settings_wizard_start()
+{
+    position_source = position_known() ? Source::Manual : Source::None;
+    zone_touched = method_touched = coords_open = false;
+    detect_requested = detect_forced = detect_failed = summary_detected = false;
+    join_sent = false;
+}
+
+Text settings_wizard_missing()
+{
+    if (!position_known()) return Text::NeedLocation;
+    if (!state.clock_ok && !draft.manual) return Text::NeedClock;
+    return Text::Count;
+}
+
 void settings_reset_state()
 {
+    if (!wizard) {
+        position_source = Source::Manual;
+        coords_open = detect_requested = detect_forced = detect_failed = false;
+    }
     time_dirty = false;
     picker_region = -1;
     picker_fajr = false;
@@ -1311,6 +2001,9 @@ void settings_build(Page target, lv_obj_t *body)
     case Page::Reset: build_reset(body); break;
     case Page::Format: build_format(body); break;
     case Page::Adhan: build_adhan(body); break;
+    case Page::WifiJoin: build_join(body); break;
+    case Page::Zone: build_zone(body); break;
+    case Page::Summary: build_summary(body); break;
     case Page::Home: break;
     }
     settings_refresh(target);
@@ -1321,12 +2014,13 @@ Text settings_collect(Page target)
     switch (target) {
     case Page::Location: return collect_location();
     case Page::DateTime: return collect_datetime();
-    case Page::Prayer: return collect_prayer();
+    case Page::Prayer:
+        if (wizard) method_touched = true;
+        return collect_prayer();
     case Page::Adjustments: return collect_adjustments();
     case Page::Alerts: return collect_alerts();
     case Page::Display: return collect_display();
-    case Page::Wifi: return collect_wifi();
-    default: return Text::Count;  // Language edits the draft directly.
+    default: return Text::Count;  // Language and the pickers edit the draft directly.
     }
 }
 
@@ -1363,9 +2057,9 @@ void settings_refresh(Page target)
         set_text(w.preview_status, t(note));
         if (lv_obj_is_hidden(w.preview_stop) == playing) lv_obj_set_hidden(w.preview_stop, !playing);
     }
-    if (target == Page::Wifi && w.network) {
-        set_text(w.network, t(state.online ? Text::Online : Text::Offline));
-    }
+    if (target == Page::Wifi || target == Page::WifiJoin) refresh_wifi();
+    if (target == Page::Location) refresh_location();
+    if (target == Page::Summary) refresh_summary();
     if (target == Page::DateTime && w.time_status) {
         set_text(w.time_status, time_source_text(state.time_source));
     }

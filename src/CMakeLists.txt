@@ -2,9 +2,9 @@ idf_component_register(
     SRCS main.cpp
          board/display.c board/spi_bus.c
          prayer/prayer_settings.cpp prayer/prayer_calculator.cpp prayer/prayer_time.cpp
-         app/clock.cpp app/schedule.cpp app/controller.cpp
+         app/clock.cpp app/place.cpp app/schedule.cpp app/controller.cpp
          storage/preferences.cpp storage/sd_policy.cpp storage/sd_card.cpp
-         network/station.cpp
+         network/station.cpp network/locate.cpp
          audio/adhan_catalog.cpp audio/media.cpp
          ui/screens.cpp ui/home.cpp ui/settings.cpp ui/theme.cpp ui/strings.cpp
          ui/nuros_font_20.c ui/nuros_font_28.c ui/nuros_clock_96.c

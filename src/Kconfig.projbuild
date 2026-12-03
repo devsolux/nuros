@@ -40,3 +40,22 @@ config NUROS_SD_PROBE_INTERVAL_MS
         removed card is unmounted. A failed file operation triggers a probe
         immediately.
 endmenu
+menu "NurOS location detection"
+config NUROS_LOCATE
+    bool "Detect location and time zone by IP address during setup"
+    default y
+    help
+        After the user connects to Wi-Fi in first-run setup, or taps Detect
+        automatically under Settings -> Location, NurOS asks an IP geolocation
+        service for the approximate position, city, country and time zone. The
+        service sees the public IP address. Without this option, or when no
+        service answers, the user searches for a time zone instead.
+config NUROS_LOCATE_URL_PRIMARY
+    string "Primary geolocation service (HTTPS, JSON)"
+    depends on NUROS_LOCATE
+    default "https://free.freeipapi.com/api/v1/json"
+config NUROS_LOCATE_URL_SECONDARY
+    string "Fallback geolocation service (HTTPS, JSON; empty for none)"
+    depends on NUROS_LOCATE
+    default "https://ipinfo.io/json"
+endmenu

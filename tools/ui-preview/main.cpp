@@ -126,6 +126,51 @@ void run(int steps)
 // ---------------------------------------------------------------------------
 // Scenarios
 // ---------------------------------------------------------------------------
+// Scan results and, when `connected`, the joined network with internet.
+void fake_networks(bool connected)
+{
+    WifiInfo &wifi = fake.wifi;
+    wifi = {};
+    const struct {
+        const char *ssid;
+        int8_t rssi;
+        bool secure;
+    } networks[] = {{"Familie Yilmaz", -48, true}, {"FRITZ!Box 7590 KQ", -61, true}, {"Moschee Gast", -70, false},
+                    {"Vodafone-2A4F", -78, true},  {"DIRECT-HP-Drucker", -84, true}};
+    for (const auto &n : networks) {
+        Network &slot = wifi.networks[wifi.count++];
+        std::snprintf(slot.ssid, sizeof(slot.ssid), "%s", n.ssid);
+        slot.rssi = n.rssi;
+        slot.secure = n.secure;
+    }
+    wifi.scans = 1;
+    wifi.state = connected ? WifiState::Connected : WifiState::Idle;
+    if (connected) {
+        std::snprintf(wifi.ssid, sizeof(wifi.ssid), "%s", "Familie Yilmaz");
+        wifi.rssi = -48;
+        wifi.reach = Reach::Online;
+    }
+    fake.online = connected;
+    fake.wifi_saved = connected;
+    fake.wifi_persistent = true;
+}
+
+// Finishes the location lookup the summary or the location page asked for.
+void fake_detection(bool found)
+{
+    LocateInfo &locate = fake.locate;
+    locate.state = found ? LocateState::Done : LocateState::Failed;
+    ++locate.generation;
+    if (!found) return;
+    locate.place = {};
+    locate.place.latitude = 41.0082;
+    locate.place.longitude = 28.9784;
+    std::snprintf(locate.place.city, sizeof(locate.place.city), "%s", "Istanbul");
+    std::snprintf(locate.place.country, sizeof(locate.place.country), "%s", "TR");
+    std::snprintf(locate.place.zones[0], sizeof(locate.place.zones[0]), "%s", "Europe/Istanbul");
+    locate.zone = uint16_t(resolve_zone(locate.place));
+}
+
 void base_snapshot(uint8_t locale, Theme theme, bool twelve)
 {
     fake = {};
@@ -136,9 +181,8 @@ void base_snapshot(uint8_t locale, Theme theme, bool twelve)
     p.twelve_hour = twelve;
     p.prayer.latitude = 52.52;
     p.prayer.longitude = 13.405;
-    for (unsigned i = 0; i < zone_count; ++i) {
-        if (std::strcmp(zones[i].name, "Europe/Berlin") == 0) p.zone = uint8_t(i);
-    }
+    std::snprintf(p.zone, sizeof(p.zone), "%s", "Europe/Berlin");
+    std::snprintf(p.place, sizeof(p.place), "%s", "Berlin, DE");
     p.wifi = 1;
     p.idle_minutes = 3;
     fake.time_source = TimeSource::Network;
@@ -156,6 +200,7 @@ void base_snapshot(uint8_t locale, Theme theme, bool twelve)
     fake.remaining = 30 * 60 + 48;
     fake.progress = 713;
     fake.media = {MediaState::Ready, 7948ull << 20, 7311ull << 20};
+    fake_networks(true);
 }
 
 void capture(const std::string &directory, const std::string &name)
@@ -316,7 +361,7 @@ int main(int argc, char **argv)
     } pages[] = {
         {"menu", ui::Page::Menu},         {"location", ui::Page::Location}, {"datetime", ui::Page::DateTime},
         {"prayer", ui::Page::Prayer},     {"adjustments", ui::Page::Adjustments},
-        {"alerts", ui::Page::Alerts},     {"display", ui::Page::Display},   {"wifi", ui::Page::Wifi},
+        {"alerts", ui::Page::Alerts},     {"display", ui::Page::Display},
         {"device", ui::Page::Device},     {"reset", ui::Page::Reset},       {"language", ui::Page::Language},
     };
     for (const auto &p : pages) {
@@ -422,16 +467,94 @@ int main(int argc, char **argv)
     run(2);
     ui::go_home();
 
-    // First-run wizard
+    // Wi-Fi settings: connected, off, joining with a wrong password, Arabic
     base_snapshot(0, Theme::Dark, false);
-    fake.prefs.configured = 0;
     run(2);
-    for (int step = 0; step < ui::kWizardStepCount; ++step) {
-        ui::go_home();
-        ui::wizard = true;
-        ui::wizard_step = step;
-        ui::show(ui::kWizardSteps[step]);
-        capture(out, "wizard-" + std::to_string(step + 1));
-    }
+    editor(ui::Page::Wifi);
+    capture(out, "page-wifi");
+    fake.prefs.wifi = 0;
+    fake_networks(false);
+    fake.wifi.state = WifiState::Off;
+    run(2);
+    editor(ui::Page::Wifi);
+    capture(out, "page-wifi-off");
+    base_snapshot(0, Theme::Light, false);
+    fake_networks(false);
+    fake.wifi.error = WifiError::WrongPassword;
+    std::snprintf(fake.wifi.ssid, sizeof(fake.wifi.ssid), "%s", "FRITZ!Box 7590 KQ");
+    run(2);
+    editor(ui::Page::Wifi);
+    capture(out, "page-wifi-error");
+    base_snapshot(7, Theme::Dark, false);
+    run(2);
+    editor(ui::Page::Wifi);
+    capture(out, "page-wifi-ar");
+
+    // Location and time zone search
+    base_snapshot(0, Theme::Dark, false);
+    run(2);
+    editor(ui::Page::Location);
+    capture(out, "page-location");
+    ui::show(ui::Page::Zone);
+    capture(out, "page-zone");
+    base_snapshot(1, Theme::Light, false);
+    run(2);
+    editor(ui::Page::Location);
+    ui::show(ui::Page::Zone);
+    lv_textarea_set_text(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 1), 0), "new");
+    capture(out, "page-zone-search");
+
+    // First-run setup: language, Wi-Fi, joining, then the summary after
+    // detection; the offline path through the time zone search.
+    base_snapshot(0, Theme::Dark, false);
+    fake.prefs = Preferences{};
+    fake_networks(false);
+    fake.clock_ok = fake.schedule_ok = false;
+    fake.time_source = TimeSource::None;
+    run(2);
+    ui::wizard_start();
+    capture(out, "wizard-1-language");
+    ui::show(ui::Page::Wifi);
+    capture(out, "wizard-2-wifi");
+    // Body: heading, list header, networks, hint.
+    lv_obj_t *list = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 1), 2);
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, nullptr);
+    run(2);
+    capture(out, "wizard-2-join");
+    fake_networks(true);
+    fake.clock_ok = true;
+    fake.time_source = TimeSource::Network;
+    run(2);
+    ui::show(ui::Page::Summary);
+    capture(out, "wizard-3-detecting");
+    fake_detection(true);
+    run(3);
+    capture(out, "wizard-3-summary");
+    ui::show(ui::Page::Zone);
+    capture(out, "wizard-3-zone");
+
+    base_snapshot(7, Theme::Dark, false);
+    fake.prefs = Preferences{};
+    fake.prefs.locale = 7;
+    fake_networks(true);
+    run(2);
+    ui::wizard_start();
+    ui::show(ui::Page::Summary);
+    fake_detection(true);
+    run(3);
+    capture(out, "wizard-3-summary-ar");
+
+    base_snapshot(0, Theme::Light, false);
+    fake.prefs = Preferences{};
+    fake.prefs.theme = uint8_t(Theme::Light);
+    fake_networks(false);
+    fake.clock_ok = fake.schedule_ok = false;
+    fake.time_source = TimeSource::None;
+    run(2);
+    ui::wizard_start();
+    ui::show(ui::Page::Zone);
+    capture(out, "wizard-offline-zone");
+    ui::show(ui::Page::Summary);
+    capture(out, "wizard-offline-summary");
     return 0;
 }

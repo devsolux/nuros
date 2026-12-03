@@ -19,7 +19,7 @@ The interface is designed for the 4-inch 480 × 480 touch panel: large touch tar
 
 - **Home** shows the information at a glance; the gear opens **Settings**. When the clock is invalid or no schedule exists, the next-prayer card offers a direct action (**Set clock** or **Location**).
 - **Settings** is a list of sections with the current value as subtitle. Each editor page edits a draft: **Save** in the header validates and commits it, the back arrow discards it. Invalid input and results appear as toasts.
-- **First-run setup** walks through language, location and time zone, date and time, and prayer calculation with **Back**/**Continue**/**Done**. No Wi-Fi or SD card is needed.
+- **First-run setup** has three steps: language, Wi-Fi, and **Almost done**, a summary of the place, time zone, date and time, and calculation method whose rows open the matching pages. With Wi-Fi the summary fills itself; **Skip** leads through the time zone search instead. No SD card is needed.
 - A **prayer alert** opens a full-screen card with the prayer name and time; **Dismiss** also stops playback.
 - After two minutes without touch, settings pages return to Home and discard the draft. When the screen is dimmed, the first tap only wakes it.
 - **Appearance** is Auto (dark from Maghrib to sunrise), Dark or Light. Language, theme and brightness changes preview immediately.
