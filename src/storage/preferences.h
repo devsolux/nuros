@@ -8,12 +8,13 @@
 #include "app/clock.h"
 #include "app/locale.h"
 #include "app/schedule.h"
+#include "audio/adhan_catalog.h"
 #include "esp_err.h"
 #include "prayer_settings.h"
 
 namespace nuros {
 
-constexpr uint32_t kPreferencesSchema = 1;
+constexpr uint32_t kPreferencesSchema = 2;
 constexpr uint8_t kMinimumBrightness = 10;
 constexpr uint8_t kMaximumIdleMinutes = 60;
 
@@ -39,6 +40,9 @@ struct Preferences {
     uint8_t streaming = 0;        // Consent for online playback
     uint8_t downloads = 0;        // Consent for SD provisioning
     uint8_t theme = 0;            // Theme: Auto (dark from Maghrib to sunrise), Dark, Light
+    // Selected catalog recording: its release asset name, or empty for the
+    // chime only. A name this firmware does not list also means the chime.
+    char adhan[kAdhanFileCapacity]{};
 };
 static_assert(std::is_trivially_copyable<Preferences>::value, "stored as a blob");
 

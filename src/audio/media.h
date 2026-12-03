@@ -4,6 +4,10 @@
 // network and I2S work runs on the media task under a storage lease; these
 // entry points only post bounded jobs and never block the caller. The card
 // itself is mounted and reported by the storage manager (storage/sd_card.h).
+//
+// Sources at a prayer boundary, first match wins: the user's adhan.mp3 or
+// adhan.wav at the card root, the selected catalog recording stored on the
+// card, the same recording streamed from its GitHub release, the chime.
 
 #include <cstdint>
 #include "preferences.h"
@@ -15,13 +19,18 @@ enum class MediaState : uint8_t { Idle, NoCard, Ready, Playing, Downloading, Fai
 struct MediaInfo {
     MediaState state;
     uint64_t total, free;  // Card capacity in bytes; zero when unknown
+    uint8_t percent;       // Download progress while Downloading
+    bool stored;           // The selected recording is on the mounted card
 };
 
 void media_start();
+// Copies consent, volume and the selected recording; cancels current work.
 void media_configure(const Preferences &p);
 void media_alert();
-// Returns false when the request could not be queued and should be retried.
-bool media_download();
+// Looks for the selected recording on the mounted card, verifies it once per
+// mount and, with `fetch` (download consent, connectivity and a valid clock),
+// downloads it. Runs after any playback in progress.
+void media_sync(bool fetch);
 void media_stop();
 // Playback activity, or the storage manager's card state while idle.
 MediaInfo media_info();

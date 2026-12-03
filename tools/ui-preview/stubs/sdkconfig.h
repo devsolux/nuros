@@ -1,2 +1,2 @@
 #pragma once
-#define CONFIG_NUROS_ADHAN_URL ""
+// The preview needs no project options; the header only has to exist.

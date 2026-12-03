@@ -142,6 +142,8 @@ void back_clicked(lv_event_t *)
     } else if (page == Page::Reset || page == Page::Format) {
         if (settings_busy()) return;  // Formatting: stay until the result arrives
         show(Page::Device);
+    } else if (page == Page::Adhan) {
+        show(Page::Alerts);  // Keep the draft; nothing was chosen.
     } else if (page_is_editor(page) && return_page == Page::Home) {
         go_home();
     } else {

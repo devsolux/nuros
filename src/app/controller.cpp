@@ -110,7 +110,7 @@ void dispatch(Command &cmd)
         state.result = Result::Storage;
         break;
     case Request::Rescan: storage_rescan(); break;
-    case Request::Download: media_download(); break;
+    case Request::Download: media_sync(state.prefs.downloads && state.online && state.clock_ok); break;
     case Request::Stop: media_stop(); break;
     case Request::TestSound: media_alert(); break;
     case Request::FormatCard:
@@ -248,8 +248,10 @@ void run(void *parameter)
     media_start();
 
     const bool watchdog = esp_task_wdt_add(nullptr) == ESP_OK;
-    bool provision_requested = false;
-    uint32_t card_generation = 0;
+    // Last card, download permission and selection handed to the media task.
+    uint32_t synced_card = 0;
+    bool synced_fetch = false, sync_requested = false;
+    char synced_adhan[kAdhanFileCapacity] = "";
     int64_t diagnostics_at = esp_timer_get_time();
     for (;;) {
         Command cmd{};
@@ -261,16 +263,23 @@ void run(void *parameter)
         if (station_take_time_sync()) mark_time(TimeSource::Network);
         tick();
         state.online = station_online();
-        // Request provisioning once per consent/connectivity/valid-time period
-        // and once per mounted card, including a card swapped while running.
+        // Offline first: look for the selected recording on every mounted card
+        // (including one swapped while running) and download it when the user
+        // consented, the station is online and the clock is valid for TLS.
+        // Requested once per change of card, selection or download permission.
         const StorageInfo card = storage_info();
-        if (card.generation != card_generation) {
-            card_generation = card.generation;
-            provision_requested = false;
+        const bool fetch = state.prefs.downloads && state.online && state.clock_ok;
+        if (card.generation != synced_card || fetch != synced_fetch ||
+            std::strncmp(state.prefs.adhan, synced_adhan, sizeof(synced_adhan)) != 0) {
+            synced_card = card.generation;
+            synced_fetch = fetch;
+            std::memcpy(synced_adhan, state.prefs.adhan, sizeof(synced_adhan));
+            sync_requested = false;
         }
-        const bool provision = state.prefs.downloads && state.online && state.clock_ok && card.ready;
-        if (!provision) provision_requested = false;
-        else if (!provision_requested) provision_requested = media_download();
+        if (card.ready && state.prefs.adhan[0] && !sync_requested) {
+            media_sync(fetch);
+            sync_requested = true;
+        }
         state.media = media_info();
         state.storage = card;
         xQueueOverwrite(snapshots, &state);

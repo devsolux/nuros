@@ -24,6 +24,7 @@ enum class Page : uint8_t {
     Device,
     Reset,
     Format,  // Confirmation and progress of a user-requested SD card format
+    Adhan,   // Recording picker; edits the Alerts draft and returns there
 };
 
 // First-run setup visits these pages in order before the first save.

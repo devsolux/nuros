@@ -7,9 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include "app/clock.h"
+#include "audio/adhan_catalog.h"
 #include "board/pins.h"
 #include "esp_app_desc.h"
-#include "sdkconfig.h"
 #include "ui.h"
 
 namespace nuros::ui {
@@ -45,6 +45,7 @@ struct Widgets {
     lv_obj_t *theme, *twelve, *brightness, *idle;
     lv_obj_t *wifi, *ssid, *password;
     lv_obj_t *media, *network, *time_status;
+    lv_obj_t *adhan_status, *adhan_progress, *region, *recordings;
 } w;
 
 // Format page state survives rebuilds of the page.
@@ -55,6 +56,8 @@ bool format_view_busy;     // The page shows the progress view
 bool device_formattable;   // The Device page shows the format action
 
 bool time_dirty;
+// Region shown by the Adhan picker; -1 selects the region of the current choice.
+int picker_region = -1;
 
 // Persistent maps for button matrices (LVGL keeps the pointer).
 const char *asr_map[3];
@@ -681,12 +684,151 @@ Text collect_adjustments()
 }
 
 // ---------------------------------------------------------------------------
+// Adhan recordings: names, sizes and the picker
+// ---------------------------------------------------------------------------
+struct RegionName {
+    const char *id;
+    Text name;
+};
+constexpr RegionName kRegionNames[] = {
+    {"arabian-peninsula", Text::RegionArabia},   {"central-south-asia", Text::RegionSouthAsia},
+    {"east-africa", Text::RegionEastAfrica},     {"levant-iraq", Text::RegionLevant},
+    {"north-africa", Text::RegionNorthAfrica},   {"southeast-asia", Text::RegionSoutheastAsia},
+    {"turkey-central-asia", Text::RegionTurkey}, {"unattributed", Text::RegionUnattributed},
+    {"western-diaspora", Text::RegionDiaspora},
+};
+
+// Localized region name. A region added to the catalog later shows its
+// release title until it gets a translation.
+const char *region_name(const AdhanRegion &region)
+{
+    for (const RegionName &entry : kRegionNames) {
+        if (std::strcmp(entry.id, region.id) == 0) return t(entry.name);
+    }
+    return region.title;
+}
+
+// Catalog titles are names, not translations: Arabic script in the Arabic
+// interface when the release lists it, otherwise the Latin title.
+const char *recording_title(const AdhanRecording &recording)
+{
+    return locale_rtl(draft.prefs.locale) && recording.title_ar[0] ? recording.title_ar : recording.title;
+}
+
+// "2.4 MiB" in its own left-to-right label (see INTERNATIONALIZATION.md).
+lv_obj_t *size_label(lv_obj_t *parent, uint32_t bytes)
+{
+    char size[16];
+    adhan_size_text(size, sizeof(size), bytes);
+    lv_obj_t *label = text(parent, size, &style_muted);
+    lv_obj_set_style_base_dir(label, LV_BASE_DIR_LTR, 0);
+    return label;
+}
+
+void select_recording(lv_event_t *event)
+{
+    const intptr_t key = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
+    std::memset(draft.prefs.adhan, 0, sizeof(draft.prefs.adhan));
+    if (const AdhanRecording *recording = key > 0 ? adhan_recording_at(size_t(key - 1)) : nullptr) {
+        snprintf(draft.prefs.adhan, sizeof(draft.prefs.adhan), "%s", recording->file);
+    }
+    show(Page::Alerts);  // Back to the edited page; Save commits the choice.
+}
+
+// One choice: check mark, title and size. `key` is the catalog index plus
+// one, or 0 for the chime.
+lv_obj_t *choice_row(lv_obj_t *parent, const char *title, const AdhanRecording *recording, bool chosen, intptr_t key)
+{
+    lv_obj_t *item = list_row(parent, chosen ? LV_SYMBOL_OK : "", title, nullptr, select_recording,
+                              reinterpret_cast<void *>(key));
+    if (recording) size_label(item, recording->bytes);
+    if (chosen) lv_obj_set_style_bg_color(item, palette.accent_soft, LV_PART_MAIN);
+    return item;
+}
+
+// Lists the chime and the recordings of the shown region (at most one
+// region's rows exist at a time) and scrolls the current choice into view.
+void fill_recordings()
+{
+    lv_obj_clean(w.recordings);
+    const AdhanRegion *region = adhan_region_at(size_t(picker_region));
+    const AdhanRecording *current = adhan_find(draft.prefs.adhan);
+    lv_obj_t *focus = choice_row(w.recordings, t(Text::AdhanChime), nullptr, !current, 0);
+    for (unsigned i = 0; region && i < region->count; ++i) {
+        const size_t index = size_t(region->first) + i;
+        const AdhanRecording *recording = adhan_recording_at(index);
+        if (!recording) break;
+        lv_obj_t *item = choice_row(w.recordings, recording_title(*recording), recording, recording == current,
+                                    intptr_t(index) + 1);
+        if (recording == current) focus = item;
+    }
+    lv_obj_update_layout(w.recordings);
+    lv_obj_scroll_to_view_recursive(focus, LV_ANIM_OFF);
+}
+
+void region_changed(lv_event_t *event)
+{
+    picker_region = int(lv_dropdown_get_selected(lv_event_get_target_obj(event)));
+    fill_recordings();
+}
+
+void build_adhan(lv_obj_t *body)
+{
+    const AdhanRecording *current = adhan_find(draft.prefs.adhan);
+    if (picker_region < 0 || size_t(picker_region) >= adhan_region_count()) picker_region = current ? current->region : 0;
+    lv_obj_set_style_pad_row(body, 8, 0);
+    lv_obj_t *box = card(body);
+    text(box, t(Text::Region), &style_muted);
+    // Region name and number of recordings, e.g. "North Africa · 40".
+    static char options[1024];
+    options[0] = 0;
+    for (size_t i = 0; i < adhan_region_count(); ++i) {
+        const AdhanRegion *region = adhan_region_at(i);
+        const size_t used = std::strlen(options);
+        snprintf(options + used, sizeof(options) - used, "%s%s \u00B7 %u", i ? "\n" : "", region_name(*region),
+                 unsigned(region->count));
+    }
+    w.region = dropdown(box, options, unsigned(picker_region));
+    lv_obj_add_event_cb(w.region, region_changed, LV_EVENT_VALUE_CHANGED, nullptr);
+    w.recordings = column(body, 8);
+    fill_recordings();
+    lv_obj_t *hint = wrapped_text(body, t(Text::AdhanUserFile), &style_muted);
+    lv_obj_set_style_pad_top(hint, 4, 0);
+}
+
+// Where the saved recording will play from. Empty for the chime and while the
+// draft holds an unsaved choice.
+void adhan_status_text(char *out, size_t size)
+{
+    out[0] = 0;
+    if (!adhan_find(state.prefs.adhan) || std::strcmp(state.prefs.adhan, draft.prefs.adhan) != 0) return;
+    const MediaInfo &m = state.media;
+    Text status = Text::AdhanConsent;
+    if (m.state == MediaState::Downloading) status = Text::Downloading;
+    else if (m.stored) status = Text::AdhanStored;
+    else if (state.prefs.downloads && state.storage.ready) status = Text::AdhanPending;
+    else if (state.prefs.streaming) status = Text::AdhanStream;
+    snprintf(out, size, "%s", t(status));
+}
+
+// ---------------------------------------------------------------------------
 // Notifications and sound
 // ---------------------------------------------------------------------------
 void media_action(lv_event_t *event)
 {
     send(static_cast<Request>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event))));
 }
+
+#ifdef NUROS_BOARD_AUDIO
+Text collect_alerts();
+
+void open_adhan(lv_event_t *)
+{
+    collect_alerts();  // Keep unsaved switches and the volume in the draft.
+    picker_region = -1;
+    show(Page::Adhan);
+}
+#endif
 
 void build_alerts(lv_obj_t *body)
 {
@@ -705,15 +847,27 @@ void build_alerts(lv_obj_t *body)
     lv_obj_t *stop = button(actions, t(Text::Stop), media_action, reinterpret_cast<void *>(intptr_t(Request::Stop)),
                             &style_button_secondary);
     lv_obj_set_flex_grow(stop, 1);
+
+    section(body, Text::Adhan);
+    const AdhanRecording *chosen = adhan_find(draft.prefs.adhan);
+    const AdhanRegion *region = chosen ? adhan_region_at(chosen->region) : nullptr;
+    lv_obj_t *entry = list_row(body, LV_SYMBOL_AUDIO, chosen ? recording_title(*chosen) : t(Text::AdhanChime),
+                               region ? region_name(*region) : nullptr, open_adhan, nullptr);
+    if (chosen) size_label(entry, chosen->bytes);
+    text(entry, locale_rtl(draft.prefs.locale) ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT, &style_muted);
+    w.adhan_status = wrapped_text(body, "", &style_muted);
+    w.adhan_progress = lv_bar_create(body);
+    lv_obj_set_size(w.adhan_progress, lv_pct(100), 8);
+    lv_bar_set_range(w.adhan_progress, 0, 100);
+    lv_obj_set_hidden(w.adhan_progress, true);
     w.stream = switch_row(body, t(Text::Streaming), draft.prefs.streaming);
     w.download = switch_row(body, t(Text::Downloads), draft.prefs.downloads);
-    if (state.prefs.downloads) {
+    if (state.prefs.downloads && adhan_find(state.prefs.adhan)) {
         lv_obj_t *download = button(body, t(Text::Download), media_action,
                                     reinterpret_cast<void *>(intptr_t(Request::Download)), &style_button_secondary);
         lv_obj_set_width(download, lv_pct(100));
     }
     w.media = wrapped_text(body, "", &style_muted);
-    if (CONFIG_NUROS_ADHAN_URL[0] == 0) wrapped_text(body, t(Text::NoSource), &style_muted);
 #endif
 }
 
@@ -976,6 +1130,7 @@ Text page_title(Page target)
     case Page::Device: return Text::Device;
     case Page::Reset: return Text::Reset;
     case Page::Format: return Text::FormatCard;
+    case Page::Adhan: return Text::Adhan;
     }
     return Text::Settings;
 }
@@ -983,7 +1138,7 @@ Text page_title(Page target)
 bool page_is_editor(Page target)
 {
     return target != Page::Home && target != Page::Menu && target != Page::Device && target != Page::Reset &&
-           target != Page::Format;
+           target != Page::Format && target != Page::Adhan;
 }
 
 bool settings_busy()
@@ -1014,6 +1169,7 @@ void storage_size_text(char *out, size_t size, uint64_t bytes)
 void settings_reset_state()
 {
     time_dirty = false;
+    picker_region = -1;
 }
 
 void settings_build(Page target, lv_obj_t *body)
@@ -1033,6 +1189,7 @@ void settings_build(Page target, lv_obj_t *body)
     case Page::Device: build_device(body); break;
     case Page::Reset: build_reset(body); break;
     case Page::Format: build_format(body); break;
+    case Page::Adhan: build_adhan(body); break;
     case Page::Home: break;
     }
     settings_refresh(target);
@@ -1066,6 +1223,14 @@ void settings_refresh(Page target)
     if (w.media && (target == Page::Device || target == Page::Alerts)) {
         storage_text(buffer, sizeof(buffer));
         set_text(w.media, buffer);
+    }
+    if (target == Page::Alerts && w.adhan_status) {
+        adhan_status_text(buffer, sizeof(buffer));
+        set_text(w.adhan_status, buffer);
+        if (lv_obj_is_hidden(w.adhan_status) != !buffer[0]) lv_obj_set_hidden(w.adhan_status, !buffer[0]);
+        const bool loading = buffer[0] && state.media.state == MediaState::Downloading;
+        if (lv_obj_is_hidden(w.adhan_progress) == loading) lv_obj_set_hidden(w.adhan_progress, !loading);
+        if (loading) lv_bar_set_value(w.adhan_progress, state.media.percent, LV_ANIM_OFF);
     }
     if (target == Page::Wifi && w.network) {
         set_text(w.network, t(state.online ? Text::Online : Text::Offline));

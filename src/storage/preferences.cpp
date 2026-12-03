@@ -28,7 +28,7 @@ bool preferences_valid(const Preferences &p)
            p.brightness >= kMinimumBrightness && p.brightness <= 100 &&
            p.idle_minutes <= kMaximumIdleMinutes && flag(p.wifi) && p.volume <= 100 &&
            flag(p.muted) && p.alerts <= kAllAlerts && flag(p.streaming) && flag(p.downloads) &&
-           p.theme < static_cast<uint8_t>(Theme::Count) &&
+           p.theme < static_cast<uint8_t>(Theme::Count) && adhan_selection_valid(p.adhan, sizeof(p.adhan)) &&
            prayer_settings_valid(p.prayer);
 }
 

@@ -1,4 +1,5 @@
 #include "media.h"
+#include "adhan_catalog.h"
 #include "board/pins.h"
 #include "storage/sd_card.h"
 #include "freertos/FreeRTOS.h"
@@ -11,11 +12,19 @@ namespace {
 // Playback and provisioning activity. The card itself is owned and reported
 // by the storage manager; Idle shows its state.
 std::atomic<MediaState> activity{MediaState::Idle};
+std::atomic<uint8_t> progress{};
+// Catalog index of the selected recording, or -1 for the chime only.
+std::atomic<int> selected{-1};
+// Mount generation and catalog index of the last copy verified on the card.
+std::atomic<uint32_t> stored_card{};
+std::atomic<int> stored_index{-1};
 }
 MediaInfo media_info()
 {
     const StorageInfo sd = storage_info();
-    MediaInfo info{activity.load(), sd.total, sd.free};
+    MediaInfo info{activity.load(), sd.total, sd.free, progress.load(), false};
+    const int index = selected.load();
+    info.stored = sd.ready && index >= 0 && stored_index.load() == index && stored_card.load() == sd.generation;
     if (info.state == MediaState::Idle) {
         // Debouncing and Mounting stay Idle, which the UI shows as "SD card".
         if (sd.ready) info.state = MediaState::Ready;
@@ -29,8 +38,11 @@ MediaInfo media_info()
 #ifdef NUROS_BOARD_AUDIO
 #include "network/station.h"
 #include "driver/i2s_std.h"
+#include "esp_audio_simple_dec.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_mp3_dec.h"
 #include "esp_timer.h"
 #include "freertos/queue.h"
 #include "psa/crypto.h"
@@ -39,63 +51,80 @@ MediaInfo media_info()
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace nuros {
 namespace {
-constexpr unsigned sample_rate = 16000;
-constexpr uint32_t limit = 16 * 1024 * 1024;
-constexpr TickType_t mount_wait = pdMS_TO_TICKS(3000);
-constexpr char url[] = CONFIG_NUROS_ADHAN_URL;
-constexpr char hash[] = CONFIG_NUROS_ADHAN_SHA256;
-constexpr uint32_t asset_bytes = CONFIG_NUROS_ADHAN_BYTES;
+constexpr char kTag[] = "media";
+// Espressif's codec guidance is about 20 KiB for a decoding task; TLS runs on
+// the same task. Trim only after measuring the logged headroom.
+constexpr uint32_t kMediaStack = 20480;
+constexpr unsigned kWavRate = 16000;
+constexpr uint32_t kLimit = kAdhanMaxBytes;
+constexpr uint32_t kMinimumFile = 46;
+constexpr TickType_t kMountWait = pdMS_TO_TICKS(3000);
+constexpr int64_t kStartBudgetUs = 15000000;    // Playback must start within 15 s
+constexpr int64_t kConnectBudgetUs = 60000000;  // Connection, redirects and slack
+// Slowest accepted average rates; with the size they bound a transfer.
+constexpr uint32_t kStreamFloor = 4000;    // 32 kbit/s, the lowest MP3 bitrate in use
+constexpr uint32_t kDownloadFloor = 8192;  // 64 kbit/s
+constexpr size_t kChunk = 2048;            // Compressed input per decoder call
+constexpr uint32_t kFrameBytes = 4608;     // One MPEG-1 Layer III stereo frame
+constexpr uint32_t kMaxFrameBytes = 16384;
+constexpr uint32_t kDmaDescriptors = 6;
+constexpr uint32_t kDmaFrames = 480;       // 65 ms of buffering at 44.1 kHz
+constexpr uint32_t kMinRate = 8000, kMaxRate = 48000;
+
 std::atomic<unsigned> generation{}, volume{};
 std::atomic<bool> streaming{}, downloads{}, muted{true};
-enum class Action { Stop, Play, Download };
-struct Job { Action action; unsigned token; int64_t deadline; };
+// A sync that playback or a stop pre-empted runs again afterwards.
+std::atomic<bool> sync_wanted{}, sync_fetch{};
+enum class Action : uint8_t { Stop, Play, Sync };
+struct Job { Action action; bool fetch; unsigned token; int64_t deadline; };
 QueueHandle_t queue;
 TaskHandle_t worker_task;
 bool current(const Job &job) { return job.token == generation.load(); }
+bool late(const Job &job) { return esp_timer_get_time() > job.deadline; }
 void publish(MediaState state) { activity = state; }
 
 void submit(Action action)
 {
     if (!queue) return;
-    Job job{action, ++generation, esp_timer_get_time() + 15000000};
+    Job job{action, false, ++generation, esp_timer_get_time() + kStartBudgetUs};
     xQueueOverwrite(queue, &job);
 }
 
-bool manifest()
+const AdhanRecording *recording()
 {
-    return !strncmp(url, "https://", 8) && strlen(url) <= 512 && strlen(hash) == 64 &&
-        strspn(hash, "0123456789abcdef") == 64 && asset_bytes > 44 && asset_bytes <= limit;
+    const int index = selected.load();
+    return index >= 0 ? adhan_recording_at(size_t(index)) : nullptr;
 }
+
+// ---------------------------------------------------------------------------
+// Sources: a file on the card or an HTTPS response body
+// ---------------------------------------------------------------------------
+struct Headers {
+    unsigned locations;  // Location headers seen; the client concatenates repeats
+    bool redirect_ok;    // Exactly one Location, naming an allowed host
+    long range_start;    // First byte of a 206 Content-Range, or -1
+};
+
 struct Reader {
     int64_t expires{};
     FILE *file{};
     esp_http_client_handle_t http{};
+    Headers headers{};
     ~Reader() {
         if (file) fclose(file);
         if (http) { esp_http_client_close(http); esp_http_client_cleanup(http); }
     }
-    bool remote() {
-        if (!manifest() || !station_online()) return false;
-        expires = esp_timer_get_time() + 60000000LL + int64_t(asset_bytes) * 1000000 / (2 * sample_rate);
-        esp_http_client_config_t config{};
-        config.url = url;
-        config.crt_bundle_attach = esp_crt_bundle_attach;
-        config.timeout_ms = 2500;
-        config.disable_auto_redirect = true;
-        http = esp_http_client_init(&config);
-        if (!http || esp_http_client_open(http, 0) != ESP_OK) return false;
-        int64_t length = esp_http_client_fetch_headers(http);
-        return esp_http_client_get_status_code(http) == 200 && length == asset_bytes;
-    }
     bool read(void *target, size_t count, const Job &job) {
         auto *p = static_cast<char *>(target);
         while (count && current(job) && (!http || esp_timer_get_time() < expires)) {
-            int n = file ? int(fread(p, 1, count, file)) : esp_http_client_read(http, p, count);
+            int n = file ? int(fread(p, 1, count, file)) : esp_http_client_read(http, p, int(count));
+            if (http && n == -ESP_ERR_HTTP_EAGAIN) continue;  // A quiet socket; `expires` bounds the wait.
             if (n <= 0) return false;
             p += n;
             count -= n;
@@ -103,221 +132,498 @@ struct Reader {
         return count == 0;
     }
 };
+
+esp_err_t on_http_event(esp_http_client_event_t *event)
+{
+    // Runs on the media task inside esp_http_client_fetch_headers().
+    if (event->event_id != HTTP_EVENT_ON_HEADER || !event->header_key || !event->header_value) return ESP_OK;
+    auto *headers = static_cast<Headers *>(event->user_data);
+    if (!strcasecmp(event->header_key, "Location")) {
+        headers->redirect_ok = ++headers->locations == 1 && adhan_redirect_allowed(event->header_value);
+    } else if (!strcasecmp(event->header_key, "Content-Range")) {
+        char *end = nullptr;
+        const char *value = event->header_value;
+        if (!strncasecmp(value, "bytes ", 6)) {
+            errno = 0;
+            const unsigned long start = strtoul(value + 6, &end, 10);
+            if (!errno && end != value + 6 && *end == '-' && start <= kLimit) headers->range_start = long(start);
+        }
+    }
+    return ESP_OK;
+}
+
+bool redirect(int status) { return status == 301 || status == 302 || status == 303 || status == 307 || status == 308; }
+
+// Requests the release asset from byte `offset` on. Follows at most
+// kAdhanMaxRedirects redirects, each to an allowed GitHub host over HTTPS with
+// certificate verification, and requires an exact length: 200 for the whole
+// asset or 206 for the requested range. Returns that status, or 0.
+int open_remote(Reader &r, const AdhanRecording &rec, uint32_t offset, uint32_t slowest, const Job &job)
+{
+    char url[kAdhanUrlCapacity];
+    if (offset >= rec.bytes || !adhan_url(url, sizeof(url), rec) || !station_online()) return 0;
+    // A server may ignore the range and send the whole asset.
+    r.expires = esp_timer_get_time() + kConnectBudgetUs + int64_t(rec.bytes) * 1000000 / slowest;
+    esp_http_client_config_t config{};
+    config.url = url;
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+    config.timeout_ms = 2500;
+    config.disable_auto_redirect = true;
+    config.buffer_size = 1024;
+    config.buffer_size_tx = 2048;  // Signed asset URLs are about 900 characters long.
+    config.event_handler = on_http_event;
+    config.user_data = &r.headers;
+    r.http = esp_http_client_init(&config);
+    if (!r.http) return 0;
+    char range[32];
+    if (offset) {
+        snprintf(range, sizeof(range), "bytes=%u-", unsigned(offset));
+        if (esp_http_client_set_header(r.http, "Range", range) != ESP_OK) return 0;
+    }
+    for (unsigned hop = 0; hop <= kAdhanMaxRedirects; ++hop) {
+        if (!current(job) || esp_timer_get_time() >= r.expires) return 0;
+        r.headers = {0, false, -1};
+        if (esp_http_client_open(r.http, 0) != ESP_OK) return 0;
+        const int64_t length = esp_http_client_fetch_headers(r.http);
+        const int status = esp_http_client_get_status_code(r.http);
+        if (status == 200) return length == int64_t(rec.bytes) ? 200 : 0;
+        if (status == 206) {
+            return offset && r.headers.range_start == long(offset) && length == int64_t(rec.bytes - offset) ? 206 : 0;
+        }
+        if (!redirect(status) || !r.headers.redirect_ok || esp_http_client_set_redirection(r.http) != ESP_OK) {
+            ESP_LOGW(kTag, "Download refused: HTTP %d", status);
+            return 0;
+        }
+        esp_http_client_close(r.http);
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Output
+// ---------------------------------------------------------------------------
+// I2S in Philips format. Opened on demand at the source's sample rate; mono
+// content (or a stereo downmix) is scaled by the volume and duplicated into
+// both slots, so the amplifier's channel selection does not matter.
+struct Output {
+    i2s_chan_handle_t tx{};
+    uint32_t rate{};
+    bool enabled{};
+    ~Output() {
+        if (enabled) i2s_channel_disable(tx);
+        if (tx) i2s_del_channel(tx);
+    }
+    bool start(uint32_t hz) {
+        if (enabled && rate == hz) return true;
+        if (!tx) {
+            i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+            chan.auto_clear_after_cb = true;
+            chan.dma_desc_num = kDmaDescriptors;
+            chan.dma_frame_num = kDmaFrames;
+            if (i2s_new_channel(&chan, &tx, nullptr) != ESP_OK) return false;
+            i2s_std_config_t std_config{};
+            std_config.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(hz);
+            std_config.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+            std_config.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+            std_config.gpio_cfg.bclk = NUROS_I2S_BCLK;
+            std_config.gpio_cfg.ws = NUROS_I2S_WS;
+            std_config.gpio_cfg.dout = NUROS_I2S_DATA;
+            std_config.gpio_cfg.din = I2S_GPIO_UNUSED;
+            if (i2s_channel_init_std_mode(tx, &std_config) != ESP_OK) return false;
+        } else {
+            if (enabled && i2s_channel_disable(tx) != ESP_OK) return false;
+            enabled = false;
+            i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(hz);
+            if (i2s_channel_reconfig_std_clock(tx, &clk) != ESP_OK) return false;
+        }
+        rate = hz;
+        enabled = i2s_channel_enable(tx) == ESP_OK;
+        return enabled;
+    }
+    // `frames` frames of `channels` interleaved 16-bit samples.
+    bool write(const int16_t *pcm, size_t frames, unsigned channels) {
+        int16_t stereo[2 * 256];
+        const int gain = int(volume.load());
+        while (frames) {
+            const size_t n = std::min<size_t>(frames, 256);
+            for (size_t i = 0; i < n; ++i) {
+                const int sample = channels == 2 ? (int(pcm[2 * i]) + int(pcm[2 * i + 1])) / 2 : int(pcm[i]);
+                stereo[2 * i] = stereo[2 * i + 1] = int16_t(sample * gain / 100);
+            }
+            size_t written = 0;
+            if (i2s_channel_write(tx, stereo, n * 4, &written, 200) != ESP_OK || written != n * 4) return false;
+            pcm += n * channels;
+            frames -= n;
+        }
+        return true;
+    }
+    // Pushes silence through the DMA ring so the last samples are heard
+    // before the channel is dropped.
+    bool drain(const Job &job) {
+        int16_t silence[256]{};
+        for (uint32_t sent = 0; sent < kDmaDescriptors * kDmaFrames + 256 && current(job); sent += 256) {
+            if (!write(silence, 256, 1)) return false;
+        }
+        return current(job);
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Decoders
+// ---------------------------------------------------------------------------
 uint32_t le(const uint8_t *p, unsigned bytes)
 {
     uint32_t v = 0;
     for (unsigned i = 0; i < bytes; ++i) v |= uint32_t(p[i]) << (8 * i);
     return v;
 }
+// Canonical 16 kHz mono 16-bit PCM WAV with the data chunk at byte 44.
 uint32_t pcm_size(const uint8_t *h, uint32_t bytes)
 {
-    if (bytes < 46 || bytes > limit || memcmp(h, "RIFF", 4) || le(h+4,4) != bytes-8 ||
+    if (bytes < kMinimumFile || bytes > kLimit || memcmp(h, "RIFF", 4) || le(h+4,4) != bytes-8 ||
         memcmp(h+8, "WAVEfmt ", 8) || le(h+16,4) != 16 || le(h+20,2) != 1 ||
-        le(h+22,2) != 1 || le(h+24,4) != sample_rate || le(h+28,4) != sample_rate*2 ||
+        le(h+22,2) != 1 || le(h+24,4) != kWavRate || le(h+28,4) != kWavRate*2 ||
         le(h+32,2) != 2 || le(h+34,2) != 16 || memcmp(h+36, "data", 4) ||
         le(h+40,4) != bytes-44 || (bytes & 1)) return 0;
     return bytes - 44;
 }
 
-struct Output {
-    i2s_chan_handle_t tx{};
-    bool enabled{};
-    ~Output() {
-        if (enabled) i2s_channel_disable(tx);
-        if (tx) i2s_del_channel(tx);
-    }
-    bool start() {
-        i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
-        chan.auto_clear_after_cb = true;
-        chan.dma_desc_num = 4;
-        chan.dma_frame_num = 256;
-        if (i2s_new_channel(&chan, &tx, nullptr) != ESP_OK) return false;
-        i2s_std_config_t std_config{};
-        std_config.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sample_rate);
-        std_config.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
-        std_config.gpio_cfg.mclk = I2S_GPIO_UNUSED;
-        std_config.gpio_cfg.bclk = NUROS_I2S_BCLK;
-        std_config.gpio_cfg.ws = NUROS_I2S_WS;
-        std_config.gpio_cfg.dout = NUROS_I2S_DATA;
-        std_config.gpio_cfg.din = I2S_GPIO_UNUSED;
-        enabled = i2s_channel_init_std_mode(tx, &std_config) == ESP_OK && i2s_channel_enable(tx) == ESP_OK;
-        return enabled;
-    }
-    bool write(const int16_t *mono, size_t count) {
-        int16_t stereo[512];
-        unsigned gain = volume.load();
-        for (size_t i = 0; i < count; ++i)
-            stereo[2*i] = stereo[2*i+1] = int(mono[i]) * int(gain) / 100;
-        size_t written;
-        return i2s_channel_write(tx, stereo, count * 4, &written, 200) == ESP_OK && written == count * 4;
-    }
-};
-
-bool play(Reader &reader, uint32_t bytes, Output &out, const Job &job)
+bool play_wav(Reader &reader, uint32_t bytes, Output &out, const Job &job)
 {
     uint8_t header[44];
     if (!reader.read(header, sizeof(header), job)) return false;
     uint32_t left = pcm_size(header, bytes);
-    if (!left || esp_timer_get_time() > job.deadline) return false;
+    if (!left || late(job) || !out.start(kWavRate)) return false;
     publish(MediaState::Playing);
     int16_t samples[256];
     while (left && current(job)) {
         const size_t n = std::min<size_t>(left, sizeof(samples));
-        if (!reader.read(samples, n, job) || !out.write(samples, n / 2)) return false;
+        if (!reader.read(samples, n, job) || !out.write(samples, n / 2, 1)) return false;
         left -= n;
     }
-    if (left) return false;
-    // Flush the final DMA frames with silence before dropping the channel.
-    memset(samples, 0, sizeof(samples));
-    for (unsigned i = 0; i < 5 && current(job); ++i) {
-        if (!out.write(samples, 256)) return false;
-    }
-    return true;
+    return !left && out.drain(job);
 }
 
-using Path = char[kStoragePathMax];
-bool asset_path(Path &path, const char *suffix)
-{
-    char relative[96];
-    snprintf(relative, sizeof(relative), "nuros/%s%s", hash, suffix);
-    return storage_path(path, sizeof(path), relative);
-}
-bool valid_digest(FILE *file, const Job &job)
-{
-    psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
-    if (psa_crypto_init() != PSA_SUCCESS || psa_hash_setup(&op, PSA_ALG_SHA_256) != PSA_SUCCESS) return false;
-    uint8_t chunk[1024], digest[32];
-    uint32_t read = 0;
-    while (current(job) && read < asset_bytes) {
-        size_t n = fread(chunk, 1, std::min<size_t>(asset_bytes-read, sizeof(chunk)), file);
-        if (!n || psa_hash_update(&op, chunk, n) != PSA_SUCCESS) break;
-        read += n;
+// Espressif simple decoder for MP3 (frame parsing, ID3 skipping, decoding)
+// plus its buffers, all on the general heap (about 28 KB of decoder state;
+// blocks above 4 KiB come from PSRAM).
+struct Mp3 {
+    esp_audio_simple_dec_handle_t handle{};
+    uint8_t *input{}, *pcm{};
+    uint32_t capacity{};
+    ~Mp3() {
+        if (handle) esp_audio_simple_dec_close(handle);
+        free(input);
+        free(pcm);
     }
-    size_t size = 0;
-    bool ok = read == asset_bytes && fgetc(file) == EOF && !ferror(file) &&
-        psa_hash_finish(&op, digest, sizeof(digest), &size) == PSA_SUCCESS && size == sizeof(digest);
-    psa_hash_abort(&op);
-    constexpr char digits[] = "0123456789abcdef";
-    for (size_t i = 0; ok && i < size; ++i)
-        ok = digits[digest[i] >> 4] == hash[2*i] && digits[digest[i] & 15] == hash[2*i+1];
-    rewind(file);
-    return ok;
+    bool open() {
+        input = static_cast<uint8_t *>(malloc(kChunk));
+        pcm = static_cast<uint8_t *>(malloc(kFrameBytes));
+        capacity = kFrameBytes;
+        esp_audio_simple_dec_cfg_t cfg{};
+        cfg.dec_type = ESP_AUDIO_SIMPLE_DEC_TYPE_MP3;
+        return input && pcm && esp_audio_simple_dec_open(&cfg, &handle) == ESP_AUDIO_ERR_OK;
+    }
+    bool grow(uint32_t needed) {
+        if (needed <= capacity || needed > kMaxFrameBytes) return false;
+        auto *bigger = static_cast<uint8_t *>(realloc(pcm, needed));
+        if (!bigger) return false;
+        pcm = bigger;
+        capacity = needed;
+        return true;
+    }
+};
+
+bool playable(const esp_audio_simple_dec_info_t &info)
+{
+    return info.bits_per_sample == 16 && (info.channel == 1 || info.channel == 2) &&
+           info.sample_rate >= kMinRate && info.sample_rate <= kMaxRate;
 }
-bool disk_play(const char *path, bool verify, Output &out, const Job &job)
+
+// Decodes exactly `bytes` bytes of MP3. True once the whole stream played.
+// `sniff` rejects a stream that does not start like MP3 (user files; catalog
+// copies are verified by size and digest instead).
+bool play_mp3(Reader &reader, uint32_t bytes, bool sniff, Output &out, const Job &job)
+{
+    Mp3 mp3;
+    if (!mp3.open()) return false;
+    esp_audio_simple_dec_info_t info{};
+    bool started = false;
+    uint32_t left = bytes;
+    while (left && current(job)) {
+        const size_t n = std::min<size_t>(left, kChunk);
+        if (!reader.read(mp3.input, n, job)) return false;
+        if (sniff && left == bytes && !adhan_mp3_signature(mp3.input, n)) return false;
+        left -= n;
+        esp_audio_simple_dec_raw_t raw{};
+        raw.buffer = mp3.input;
+        raw.len = n;
+        raw.eos = left == 0;
+        unsigned stalls = 0;
+        // The decoder keeps pointers into unconsumed input: refill only when empty.
+        while (raw.len && current(job)) {
+            esp_audio_simple_dec_out_t frame{};
+            frame.buffer = mp3.pcm;
+            frame.len = mp3.capacity;
+            const esp_audio_err_t ret = esp_audio_simple_dec_process(mp3.handle, &raw, &frame);
+            if (ret == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH) {
+                if (!mp3.grow(frame.needed_size)) return false;
+                continue;
+            }
+            if (ret != ESP_AUDIO_ERR_OK) return false;
+            if (frame.decoded_size) {
+                if (!started) {
+                    if (esp_audio_simple_dec_get_info(mp3.handle, &info) != ESP_AUDIO_ERR_OK || !playable(info) ||
+                        late(job) || !out.start(info.sample_rate)) return false;
+                    publish(MediaState::Playing);
+                    started = true;
+                }
+                const size_t frames = frame.decoded_size / (2u * info.channel);
+                if (!out.write(reinterpret_cast<const int16_t *>(frame.buffer), frames, info.channel)) return false;
+            }
+            stalls = raw.consumed || frame.decoded_size ? 0 : stalls + 1;
+            if (stalls > 4 || raw.consumed > raw.len) return false;
+            raw.len -= raw.consumed;
+            raw.buffer += raw.consumed;
+        }
+    }
+    return started && !left && out.drain(job);
+}
+
+// ---------------------------------------------------------------------------
+// Card files
+// ---------------------------------------------------------------------------
+using Path = char[kStoragePathMax];
+
+// Plays a file relative to the card root. `expected` is the exact size of a
+// catalog copy, or 0 for a user file of any supported size. A catalog copy
+// plays only on the mount `card` on which its digest was verified.
+bool card_play(const char *relative, uint32_t expected, uint32_t card, bool mp3, Output &out, const Job &job)
 {
     // The lease outlives the reader, so the file closes before the volume can go.
     StorageLease lease = StorageLease::acquire();
+    Path path;
     struct stat s{};
-    if (!lease || stat(path, &s) || s.st_size > limit || s.st_size < 46) return false;
+    if (!lease || (expected && lease.generation() != card) || !storage_path(path, sizeof(path), relative) ||
+        stat(path, &s) || s.st_size < 0) {
+        return false;
+    }
+    const uint64_t size = uint64_t(s.st_size);
+    if (size < kMinimumFile || size > kLimit || (expected && size != expected)) return false;
     Reader r;
     r.file = fopen(path, "rb");
-    return r.file && (!verify || valid_digest(r.file, job)) && play(r, s.st_size, out, job);
-}
-bool notify(const Job &job)
-{
-    if (muted || !volume || esp_timer_get_time() > job.deadline) return true;
-    // Without card detect, confirm the mounted card or find a newly inserted
-    // one before choosing a source. With card detect the state is current.
-    if (!storage_info().card_detect) storage_rescan_wait(mount_wait);
-    if (!current(job) || esp_timer_get_time() > job.deadline) return false;
-    Output out;
-    if (!out.start()) return false;
-    Path path;
-    if (storage_path(path, sizeof(path), "adhan.wav") && disk_play(path, false, out, job)) return true;
-    if (manifest()) {
-        if (asset_path(path, ".wav") && disk_play(path, true, out, job)) return true;
-        if (current(job) && streaming && station_online() && esp_timer_get_time() <= job.deadline) {
-            Reader remote;
-            if (remote.remote() && play(remote, asset_bytes, out, job)) return true;
-        }
-    }
-    // Synthesized square-wave chime (~0.32 s at 500 Hz). Cancellation or an
-    // expired start deadline suppresses a late fallback.
-    if (!current(job) || esp_timer_get_time() > job.deadline) return false;
-    int16_t tone[256];
-    for (int i = 0; i < 256; ++i) tone[i] = (i % 32 < 16 ? 1700 : -1700);
-    for (int i = 0; i < 20 && current(job); ++i) if (!out.write(tone, 256)) return false;
-    vTaskDelay(pdMS_TO_TICKS(65));
-    return true;
+    if (!r.file) return false;
+    return mp3 ? play_mp3(r, uint32_t(size), !expected, out, job) : play_wav(r, uint32_t(size), out, job);
 }
 
-bool provision(const Job &job)
+enum class Digest : uint8_t { Match, Mismatch, Incomplete };
+
+// Compares a file with the catalog size and SHA-256. Incomplete means the
+// check was cancelled or failed with an I/O error and says nothing about the
+// content.
+Digest check_digest(FILE *file, const AdhanRecording &rec, const Job &job)
+{
+    rewind(file);
+    psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
+    if (psa_crypto_init() != PSA_SUCCESS || psa_hash_setup(&op, PSA_ALG_SHA_256) != PSA_SUCCESS) {
+        return Digest::Incomplete;
+    }
+    uint8_t chunk[1024], digest[kAdhanDigestBytes];
+    uint32_t read = 0;
+    while (current(job) && read < rec.bytes) {
+        const size_t n = fread(chunk, 1, std::min<size_t>(rec.bytes - read, sizeof(chunk)), file);
+        if (!n || psa_hash_update(&op, chunk, n) != PSA_SUCCESS) break;
+        read += n;
+    }
+    Digest result = Digest::Incomplete;
+    size_t size = 0;
+    if (current(job) && !ferror(file)) {
+        if (read < rec.bytes) {
+            result = feof(file) ? Digest::Mismatch : Digest::Incomplete;  // Too short
+        } else {
+            const bool longer = fgetc(file) != EOF;
+            if (!ferror(file) && psa_hash_finish(&op, digest, sizeof(digest), &size) == PSA_SUCCESS &&
+                size == sizeof(digest)) {
+                result = !longer && !memcmp(digest, rec.sha256, sizeof(digest)) ? Digest::Match : Digest::Mismatch;
+            }
+        }
+    }
+    psa_hash_abort(&op);
+    rewind(file);
+    return result;
+}
+
+void mark_stored(uint32_t card, const AdhanRecording &rec)
+{
+    stored_index = -1;
+    stored_card = card;
+    stored_index = adhan_index(&rec);
+}
+
+// Finds the selected recording on the card and, when permitted, downloads it.
+// The final file appears only through a same-directory rename of a staging
+// file whose size and SHA-256 match the catalog. A staged prefix resumes with
+// an HTTP range request; if the server answers with the whole asset instead,
+// the prefix must match it byte for byte. A complete staging file with the
+// wrong digest is set aside as <digest>.bad (kept for inspection) so that the
+// next attempt starts over; a conflicting final file is never touched.
+bool sync(const AdhanRecording &rec, const Job &job)
 {
     // Held for the whole transfer: removal makes valid() false and every file
     // call fail fast; leaving this scope closes the files, then the lease.
     StorageLease lease = StorageLease::acquire();
-    Path path, folder, stage;
-    if (!lease || !downloads || !manifest() || !asset_path(path, ".wav") || !asset_path(stage, ".part") ||
-        !storage_path(folder, sizeof(folder), "nuros")) return false;
-    Reader existing;
-    existing.file = fopen(path, "rb");
-    if (existing.file) return valid_digest(existing.file, job);
+    if (!lease) return false;
+    const int index = adhan_index(&rec);
+    if (stored_card.load() == lease.generation() && stored_index.load() == index) return true;
+    char relative[kAdhanCardPathCapacity];
+    Path path, stage, bad, folder;
+    if (!adhan_card_path(relative, sizeof(relative), rec, ".mp3") || !storage_path(path, sizeof(path), relative) ||
+        !adhan_card_path(relative, sizeof(relative), rec, ".part") || !storage_path(stage, sizeof(stage), relative) ||
+        !adhan_card_path(relative, sizeof(relative), rec, ".bad") || !storage_path(bad, sizeof(bad), relative) ||
+        !storage_path(folder, sizeof(folder), "nuros")) {
+        return false;
+    }
+    {
+        Reader existing;
+        existing.file = fopen(path, "rb");
+        if (existing.file) {
+            const Digest check = check_digest(existing.file, rec, job);
+            if (check == Digest::Match) mark_stored(lease.generation(), rec);
+            else if (check == Digest::Mismatch) ESP_LOGW(kTag, "%s does not match the catalog; left in place", path);
+            return check == Digest::Match;
+        }
+    }
+    if (!job.fetch || !downloads) return true;  // Nothing stored and nothing to fetch.
     if (mkdir(folder, 0775) != 0 && errno != EEXIST) return false;
     struct stat partial{};
-    bool resume = stat(stage, &partial) == 0;
-    if ((!resume && errno != ENOENT) || partial.st_size < 0 || partial.st_size > asset_bytes) return false;
-    uint64_t total, free;
-    if (lease.capacity(total, free) != ESP_OK ||
-        free < uint64_t(asset_bytes - partial.st_size) + kStorageReserveBytes) return false;
-    // The staging name is reserved for this digest. Preserve an unrelated or corrupt prefix.
+    const bool resume = stat(stage, &partial) == 0;
+    if ((!resume && errno != ENOENT) || partial.st_size < 0 || uint64_t(partial.st_size) > rec.bytes) return false;
+    const uint32_t have = uint32_t(partial.st_size);
+    uint64_t total, available;
+    if (lease.capacity(total, available) != ESP_OK || available < uint64_t(rec.bytes - have) + kStorageReserveBytes) {
+        return false;
+    }
+    // The staging name is reserved for this digest.
     int fd = open(stage, resume ? O_RDWR : (O_RDWR | O_CREAT | O_EXCL), 0660);
     if (fd < 0) return false;
     FILE *f = fdopen(fd, "r+b");
     if (!f) { close(fd); return false; }
-    bool ok = false;
-    if (partial.st_size == asset_bytes) {
-        ok = valid_digest(f, job);
+    Digest check = Digest::Incomplete;
+    if (have == rec.bytes) {
+        check = check_digest(f, rec, job);
     } else {
         Reader remote;
-        if (remote.remote()) {
+        const int status = open_remote(remote, rec, have, kDownloadFloor, job);
+        if (status && (status == 200 || !fseek(f, 0, SEEK_END))) {
             publish(MediaState::Downloading);
             uint8_t chunk[1024], prior[1024];
-            uint32_t offset = 0;
-            while (offset < asset_bytes && current(job) && lease.valid()) {
-                size_t n = std::min<size_t>(asset_bytes - offset, sizeof(chunk));
-                if (!remote.read(chunk, n, job) || (!offset && !pcm_size(chunk, asset_bytes))) break;
-                size_t prefix = offset < partial.st_size ?
-                    std::min<size_t>(partial.st_size - offset, n) : 0;
-                if (prefix && (fread(prior, 1, prefix, f) != prefix ||
-                               memcmp(prior, chunk, prefix) != 0)) break;
+            uint32_t offset = status == 206 ? have : 0;
+            progress = uint8_t(uint64_t(offset) * 100 / rec.bytes);
+            while (offset < rec.bytes && current(job) && lease.valid()) {
+                const size_t n = std::min<size_t>(rec.bytes - offset, sizeof(chunk));
+                if (!remote.read(chunk, n, job)) break;
+                const size_t prefix = offset < have ? std::min<size_t>(have - offset, n) : 0;
+                if (prefix && (fread(prior, 1, prefix, f) != prefix || memcmp(prior, chunk, prefix) != 0)) break;
                 if (n > prefix) {
-                    if (offset + prefix == partial.st_size && fseek(f, 0, SEEK_CUR)) break;
+                    // stdio requires a positioning call between reading and writing.
+                    if (offset + prefix == have && fseek(f, 0, SEEK_CUR)) break;
                     if (fwrite(chunk + prefix, 1, n - prefix, f) != n - prefix) break;
                 }
                 offset += n;
+                progress = uint8_t(uint64_t(offset) * 100 / rec.bytes);
             }
-            ok = offset == asset_bytes && !fflush(f) && !fsync(fd) &&
-                !fseek(f, 0, SEEK_SET) && valid_digest(f, job);
+            if (offset == rec.bytes && !fflush(f) && !fsync(fd)) check = check_digest(f, rec, job);
         }
     }
-    if (fclose(f)) ok = false;
+    if (fclose(f)) check = Digest::Incomplete;
+    if (!current(job) || !lease.valid()) return false;
+    if (check == Digest::Mismatch) {
+        ESP_LOGW(kTag, "Download of %s failed verification", rec.file);
+        rename(stage, bad);  // Fails while an earlier .bad exists; then the stage stays.
+        return false;
+    }
     // FatFs f_rename fails if the destination already exists.
-    return ok && current(job) && lease.valid() && rename(stage, path) == 0;
+    if (check != Digest::Match || rename(stage, path) != 0) return false;
+    mark_stored(lease.generation(), rec);
+    ESP_LOGI(kTag, "Stored %s", rec.file);
+    return true;
 }
+
+// ---------------------------------------------------------------------------
+// Worker
+// ---------------------------------------------------------------------------
+bool notify(const Job &job)
+{
+    if (muted || !volume || late(job)) return true;
+    // Without card detect, confirm the mounted card or find a newly inserted
+    // one before choosing a source. With card detect the state is current.
+    if (!storage_info().card_detect) storage_rescan_wait(kMountWait);
+    if (!current(job) || late(job)) return false;
+    Output out;
+    if (card_play("adhan.mp3", 0, 0, true, out, job) || card_play("adhan.wav", 0, 0, false, out, job)) return true;
+    if (const AdhanRecording *rec = recording()) {
+        // Only a copy verified on this mount; sync() runs on this task, so the
+        // pair cannot change while it is read.
+        char relative[kAdhanCardPathCapacity];
+        if (stored_index.load() == adhan_index(rec) && adhan_card_path(relative, sizeof(relative), *rec, ".mp3") &&
+            card_play(relative, rec->bytes, stored_card.load(), true, out, job)) {
+            return true;
+        }
+        if (current(job) && streaming && station_online() && !late(job)) {
+            Reader remote;
+            if (open_remote(remote, *rec, 0, kStreamFloor, job) == 200 &&
+                play_mp3(remote, rec->bytes, false, out, job)) {
+                return true;
+            }
+        }
+    }
+    // Synthesized square-wave chime (~0.32 s at 500 Hz). Cancellation or an
+    // expired start deadline suppresses a late fallback.
+    if (!current(job) || late(job) || !out.start(kWavRate)) return false;
+    int16_t tone[256];
+    for (int i = 0; i < 256; ++i) tone[i] = (i % 32 < 16 ? 1700 : -1700);
+    for (int i = 0; i < 20 && current(job); ++i) if (!out.write(tone, 256, 1)) return false;
+    return out.drain(job);
+}
+
 void worker(void *)
 {
     Job job{};
     for (;;) {
         if (xQueueReceive(queue, &job, portMAX_DELAY) != pdTRUE) continue;
-        if (!current(job)) continue;
-        bool ok = true;
-        switch (job.action) {
-        case Action::Play: ok = notify(job); break;
-        case Action::Download:
-            if (!manifest()) { publish(MediaState::NoSource); continue; }
-            ok = provision(job);
-            if (ok) storage_refresh_capacity();
-            break;
-        case Action::Stop: break;
+        if (current(job)) {
+            bool ok = true;
+            switch (job.action) {
+            case Action::Play: ok = notify(job); break;
+            case Action::Sync:
+                if (const AdhanRecording *rec = recording()) {
+                    progress = 0;
+                    ok = sync(*rec, job);
+                    if (ok) storage_refresh_capacity();
+                } else {
+                    publish(MediaState::NoSource);
+                    sync_wanted = false;
+                    continue;
+                }
+                // Finished, successfully or not; a cancelled sync stays wanted.
+                if (current(job)) sync_wanted = false;
+                break;
+            case Action::Stop: break;
+            }
+            if (current(job)) publish(ok ? MediaState::Idle : MediaState::Failed);
         }
-        if (current(job)) publish(ok ? MediaState::Idle : MediaState::Failed);
+        if (sync_wanted && uxQueueMessagesWaiting(queue) == 0) {
+            Job again{Action::Sync, sync_fetch.load(), generation.load(), 0};
+            xQueueSend(queue, &again, 0);
+        }
     }
 }
 }
 void media_start()
 {
+    if (esp_mp3_dec_register() != ESP_AUDIO_ERR_OK) ESP_LOGE(kTag, "MP3 decoder registration failed");
     queue = xQueueCreate(1, sizeof(Job));
-    if (!queue || xTaskCreate(worker, "media", 10240, nullptr, 3, &worker_task) != pdPASS) {
+    if (!queue || xTaskCreate(worker, "media", kMediaStack, nullptr, 3, &worker_task) != pdPASS) {
         if (queue) vQueueDelete(queue);
         queue = nullptr;
         publish(MediaState::Failed);
@@ -326,15 +632,19 @@ void media_start()
 void media_configure(const Preferences &p)
 {
     muted = p.muted; volume = p.volume; streaming = p.streaming; downloads = p.downloads;
+    selected = adhan_index(adhan_find(p.adhan));
     submit(Action::Stop);
 }
 void media_alert() { if (!muted && volume) submit(Action::Play); }
-bool media_download()
+void media_sync(bool fetch)
 {
-    if (!queue || !downloads) return true;
-    // Provisioning waits behind playback and never interrupts a prayer.
-    Job job{Action::Download, generation.load(), 0};
-    return xQueueSend(queue, &job, 0) == pdTRUE;
+    if (!queue) return;
+    sync_fetch = fetch;
+    sync_wanted = true;
+    // Waits behind playback and never interrupts a prayer. While another job
+    // is queued, the worker starts the sync after that job.
+    Job job{Action::Sync, fetch, generation.load(), 0};
+    xQueueSend(queue, &job, 0);
 }
 void media_stop() { submit(Action::Stop); }
 unsigned media_stack_headroom()
@@ -349,7 +659,7 @@ namespace nuros {
 void media_start() {}
 void media_configure(const Preferences &) {}
 void media_alert() {}
-bool media_download() { return true; }
+void media_sync(bool) {}
 void media_stop() {}
 unsigned media_stack_headroom() { return 0; }
 }
