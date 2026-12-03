@@ -1,0 +1,15 @@
+{
+  "build": {
+    "f_cpu": "240000000L", "f_flash": "80000000L", "flash_mode": "qio",
+    "mcu": "esp32s3", "variant": "esp32s3", "core": "esp32"
+  },
+  "connectivity": ["wifi"],
+  "frameworks": ["espidf"],
+  "name": "Guition ESP32-S3-4848S040 (16 MB flash, octal PSRAM)",
+  "upload": {
+    "flash_size": "16MB", "maximum_ram_size": 327680, "maximum_size": 16646144,
+    "require_upload_port": true, "speed": 460800
+  },
+  "url": "http://pan.jczn1688.com/directlink/1/ESP32%20module/4.0inch_ESP32-4848S040.zip",
+  "vendor": "Guition"
+}

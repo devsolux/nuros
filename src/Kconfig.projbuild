@@ -1,0 +1,12 @@
+menu "NurOS licensed recording"
+config NUROS_ADHAN_URL
+    string "Publisher-approved direct HTTPS URL (canonical 16 kHz mono PCM WAV)"
+    default ""
+config NUROS_ADHAN_BYTES
+    int "Exact recording size in bytes"
+    range 0 16777216
+    default 0
+config NUROS_ADHAN_SHA256
+    string "Publisher-verified lowercase SHA-256 digest (64 hex digits)"
+    default ""
+endmenu
