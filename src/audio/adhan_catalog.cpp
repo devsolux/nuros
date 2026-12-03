@@ -48,6 +48,18 @@ int adhan_index(const AdhanRecording *recording)
     return -1;
 }
 
+bool adhan_is_fajr(const AdhanRecording &recording)
+{
+    constexpr char kWord[] = "fajr";
+    constexpr size_t kLength = sizeof(kWord) - 1;
+    for (const char *at = std::strstr(recording.file, kWord); at; at = std::strstr(at + 1, kWord)) {
+        const bool starts = at == recording.file || at[-1] == '-';
+        const bool ends = at[kLength] == '-' || at[kLength] == '.';
+        if (starts && ends) return true;
+    }
+    return false;
+}
+
 bool adhan_selection_valid(const char *file, size_t capacity)
 {
     size_t length = 0;

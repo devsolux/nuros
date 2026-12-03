@@ -43,12 +43,34 @@ TEST_CASE(adhan_catalog_regions_partition_the_recordings)
     CHECK(adhan_recording_at(adhan_recording_count()) == nullptr);
 }
 
-TEST_CASE(adhan_default_is_a_listed_general_adhan)
+TEST_CASE(adhan_defaults_are_listed_and_labelled)
 {
     static_assert(sizeof(NUROS_DEFAULT_ADHAN) <= kAdhanFileCapacity, "fits a stored selection");
-    CHECK(adhan_selection_valid(NUROS_DEFAULT_ADHAN, kAdhanFileCapacity));
-    CHECK(adhan_find(NUROS_DEFAULT_ADHAN) != nullptr);     // Removing it from the catalog needs a new default.
-    CHECK(std::strstr(NUROS_DEFAULT_ADHAN, "fajr") == nullptr);  // Plays at all five prayers.
+    static_assert(sizeof(NUROS_DEFAULT_FAJR_ADHAN) <= kAdhanFileCapacity, "fits a stored selection");
+    // Removing a default from the catalog needs a new default.
+    const AdhanRecording *general = adhan_find(NUROS_DEFAULT_ADHAN);
+    const AdhanRecording *fajr = adhan_find(NUROS_DEFAULT_FAJR_ADHAN);
+    CHECK(general != nullptr && fajr != nullptr);
+    if (general) CHECK(!adhan_is_fajr(*general));  // Dhuhr through Isha
+    if (fajr) CHECK(adhan_is_fajr(*fajr));
+}
+
+TEST_CASE(adhan_fajr_label_is_a_whole_word_of_the_name)
+{
+    size_t fajr = 0;
+    for (size_t i = 0; i < adhan_recording_count(); ++i) fajr += adhan_is_fajr(*adhan_recording_at(i)) ? 1 : 0;
+    CHECK(fajr > 0 && fajr < adhan_recording_count());
+    AdhanRecording sample{};
+    const char *const labelled[] = {"fajr-adhan.mp3", "adhan-fajr-cairo.mp3", "kuwait-fajr.mp3"};
+    for (const char *name : labelled) {
+        sample.file = name;
+        CHECK(adhan_is_fajr(sample));
+    }
+    const char *const unlabelled[] = {"adhan.mp3", "fajri-1.mp3", "al-fajrah.mp3", "nofajr.mp3"};
+    for (const char *name : unlabelled) {
+        sample.file = name;
+        CHECK(!adhan_is_fajr(sample));
+    }
 }
 
 TEST_CASE(adhan_find_resolves_only_listed_names)

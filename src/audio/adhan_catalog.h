@@ -22,10 +22,13 @@ constexpr size_t kAdhanUrlCapacity = 192;
 constexpr size_t kAdhanCardPathCapacity = 80;
 constexpr unsigned kAdhanMaxRedirects = 3;
 
-// Selection of a new device: a general (non-Fajr) Adhan, so it suits all five
-// prayers. A macro because it initializes a character array in Preferences.
-// Host tests keep it listed in the catalog. docs/AUDIO.md#defaults-and-consent
+// Selections of a new device, by the same muezzin: a general Adhan for
+// Dhuhr, Asr, Maghrib and Isha, and a Fajr Adhan, which adds "as-salatu
+// khayrun min an-nawm". Macros because they initialize character arrays in
+// Preferences. Host tests keep both listed and correctly labelled.
+// docs/AUDIO.md#defaults-and-consent
 #define NUROS_DEFAULT_ADHAN "mishary-rashid-alafasy-1-kuwait.mp3"
+#define NUROS_DEFAULT_FAJR_ADHAN "mishary-rashid-alafasy-3-fajr-kuwait.mp3"
 
 struct AdhanRegion {
     const char *id;     // "arabian-peninsula"
@@ -54,6 +57,9 @@ const AdhanRecording *adhan_recording_at(size_t index);
 const AdhanRecording *adhan_find(const char *file);
 // Table index of a catalog entry, or -1.
 int adhan_index(const AdhanRecording *recording);
+// True for a recording labelled as a Fajr Adhan: "fajr" is a hyphen-separated
+// word of its asset name, which the catalog derives from the title.
+bool adhan_is_fajr(const AdhanRecording &recording);
 // Syntax check for a persisted selection: terminated within `capacity` and
 // empty or an asset name ([a-z0-9-] followed by ".mp3").
 bool adhan_selection_valid(const char *file, size_t capacity);
