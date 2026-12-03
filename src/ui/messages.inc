@@ -236,6 +236,99 @@ MESSAGE(Download,
     "Download recording", "Aufnahme laden", "Télécharger l’enregistrement", "Scarica registrazione", "Opname downloaden",
     "Descargar grabación", "Kaydı indir", "تنزيل التسجيل", "Unduh rekaman", "下载录音")
 
+// Adhan recordings: picker, status and catalog regions
+MESSAGE(Adhan,
+    "Adhan", "Adhan", "Adhan", "Adhan", "Adhan",
+    "Adhan", "Ezan", "الأذان", "Azan", "宣礼")
+MESSAGE(AdhanChime,
+    "Chime only", "Nur Signalton", "Carillon uniquement", "Solo segnale acustico", "Alleen signaaltoon",
+    "Solo tono", "Yalnızca uyarı sesi", "نغمة تنبيه فقط", "Hanya nada", "仅提示音")
+MESSAGE(Region,
+    "Region", "Region", "Région", "Regione", "Regio",
+    "Región", "Bölge", "المنطقة", "Wilayah", "地区")
+MESSAGE(AdhanStored,
+    "Saved on the SD card. Plays offline.",
+    "Auf der SD-Karte gespeichert. Wird offline abgespielt.",
+    "Enregistré sur la carte SD. Lecture hors ligne.",
+    "Salvato sulla scheda SD. Riproduzione offline.",
+    "Opgeslagen op de SD-kaart. Speelt offline af.",
+    "Guardado en la tarjeta SD. Se reproduce sin conexión.",
+    "SD karta kaydedildi. Çevrimdışı çalar.",
+    "محفوظ على بطاقة الذاكرة. يعمل دون اتصال.",
+    "Tersimpan di kartu SD. Diputar tanpa internet.",
+    "已保存到存储卡，可离线播放。")
+MESSAGE(AdhanPending,
+    "Not on the SD card yet. Downloads when online.",
+    "Noch nicht auf der SD-Karte. Wird bei Verbindung geladen.",
+    "Pas encore sur la carte SD. Téléchargement dès la connexion.",
+    "Non ancora sulla scheda SD. Verrà scaricato quando connesso.",
+    "Nog niet op de SD-kaart. Wordt gedownload zodra er verbinding is.",
+    "Aún no está en la tarjeta SD. Se descargará al conectarse.",
+    "Henüz SD kartta değil. Bağlanınca indirilir.",
+    "غير موجود على بطاقة الذاكرة بعد. سيتم تنزيله عند الاتصال.",
+    "Belum ada di kartu SD. Diunduh saat terhubung.",
+    "尚未保存到存储卡，联网后将下载。")
+MESSAGE(AdhanStream,
+    "Streams online at prayer time.",
+    "Wird zur Gebetszeit online abgespielt.",
+    "Lecture en ligne à l’heure de la prière.",
+    "Riproduzione online all’ora della preghiera.",
+    "Speelt online af op gebedstijd.",
+    "Se reproduce en línea a la hora de la oración.",
+    "Namaz vaktinde çevrimiçi çalar.",
+    "يتم تشغيله عبر الإنترنت في وقت الصلاة.",
+    "Diputar daring saat waktu salat.",
+    "礼拜时在线播放。")
+MESSAGE(AdhanConsent,
+    "Insert an SD card and allow downloads, or allow online streaming.",
+    "SD-Karte einsetzen und Downloads erlauben oder Streaming erlauben.",
+    "Insérez une carte SD et autorisez les téléchargements, ou autorisez la lecture en ligne.",
+    "Inserisci una scheda SD e consenti i download, oppure consenti lo streaming.",
+    "Plaats een SD-kaart en sta downloads toe, of sta online afspelen toe.",
+    "Inserta una tarjeta SD y permite las descargas, o permite el audio en línea.",
+    "SD kart takıp indirmeye izin verin veya çevrimiçi sese izin verin.",
+    "أدخل بطاقة ذاكرة واسمح بالتنزيل، أو اسمح بالبث عبر الإنترنت.",
+    "Masukkan kartu SD dan izinkan unduhan, atau izinkan streaming.",
+    "请插入存储卡并允许下载，或允许在线播放。")
+MESSAGE(AdhanUserFile,
+    "A file named adhan.mp3 or adhan.wav in the card’s main folder plays first.",
+    "Eine Datei adhan.mp3 oder adhan.wav im Hauptordner der Karte hat Vorrang.",
+    "Un fichier adhan.mp3 ou adhan.wav à la racine de la carte est prioritaire.",
+    "Un file adhan.mp3 o adhan.wav nella cartella principale della scheda ha la precedenza.",
+    "Een bestand adhan.mp3 of adhan.wav in de hoofdmap van de kaart heeft voorrang.",
+    "Un archivo adhan.mp3 o adhan.wav en la carpeta principal de la tarjeta tiene prioridad.",
+    "Kartın ana klasöründeki adhan.mp3 veya adhan.wav dosyası önceliklidir.",
+    "الملف adhan.mp3 أو adhan.wav في المجلد الرئيسي للبطاقة له الأولوية.",
+    "Berkas adhan.mp3 atau adhan.wav di folder utama kartu diputar lebih dulu.",
+    "存储卡根目录中的 adhan.mp3 或 adhan.wav 优先播放。")
+MESSAGE(RegionArabia,
+    "Arabian Peninsula", "Arabische Halbinsel", "Péninsule arabique", "Penisola arabica", "Arabisch Schiereiland",
+    "Península arábiga", "Arap Yarımadası", "شبه الجزيرة العربية", "Jazirah Arab", "阿拉伯半岛")
+MESSAGE(RegionSouthAsia,
+    "Central and South Asia", "Zentral- und Südasien", "Asie centrale et du Sud", "Asia centrale e meridionale", "Centraal- en Zuid-Azië",
+    "Asia central y del sur", "Orta ve Güney Asya", "آسيا الوسطى والجنوبية", "Asia Tengah dan Selatan", "中亚和南亚")
+MESSAGE(RegionEastAfrica,
+    "East Africa", "Ostafrika", "Afrique de l’Est", "Africa orientale", "Oost-Afrika",
+    "África oriental", "Doğu Afrika", "شرق أفريقيا", "Afrika Timur", "东非")
+MESSAGE(RegionLevant,
+    "Levant and Iraq", "Levante und Irak", "Levant et Irak", "Levante e Iraq", "Levant en Irak",
+    "Levante e Irak", "Levant ve Irak", "بلاد الشام والعراق", "Syam dan Irak", "黎凡特和伊拉克")
+MESSAGE(RegionNorthAfrica,
+    "North Africa", "Nordafrika", "Afrique du Nord", "Nord Africa", "Noord-Afrika",
+    "Norte de África", "Kuzey Afrika", "شمال أفريقيا", "Afrika Utara", "北非")
+MESSAGE(RegionSoutheastAsia,
+    "Southeast Asia", "Südostasien", "Asie du Sud-Est", "Sud-est asiatico", "Zuidoost-Azië",
+    "Sudeste asiático", "Güneydoğu Asya", "جنوب شرق آسيا", "Asia Tenggara", "东南亚")
+MESSAGE(RegionTurkey,
+    "Turkey and Central Asia", "Türkei und Zentralasien", "Turquie et Asie centrale", "Turchia e Asia centrale", "Turkije en Centraal-Azië",
+    "Turquía y Asia central", "Türkiye ve Orta Asya", "تركيا وآسيا الوسطى", "Turki dan Asia Tengah", "土耳其和中亚")
+MESSAGE(RegionUnattributed,
+    "Origin not documented", "Herkunft unbekannt", "Origine non documentée", "Origine non documentata", "Herkomst onbekend",
+    "Origen no documentado", "Kökeni belirsiz", "أصل غير موثق", "Asal tidak tercatat", "来源不详")
+MESSAGE(RegionDiaspora,
+    "Western diaspora", "Westliche Diaspora", "Diaspora occidentale", "Diaspora occidentale", "Westerse diaspora",
+    "Diáspora occidental", "Batı diasporası", "المهجر الغربي", "Diaspora Barat", "西方侨民")
+
 // Wi-Fi
 MESSAGE(Wifi,
     "Wi-Fi and time sync", "WLAN und Zeitabgleich", "Wi-Fi et synchronisation", "Wi-Fi e sincronizzazione", "Wifi en tijdsynchronisatie",
@@ -302,8 +395,8 @@ MESSAGE(Failed,
     "Operation failed", "Vorgang fehlgeschlagen", "Échec de l’opération", "Operazione non riuscita", "Bewerking mislukt",
     "La operación falló", "İşlem başarısız", "فشلت العملية", "Operasi gagal", "操作失败")
 MESSAGE(NoSource,
-    "No licensed recording configured", "Keine lizenzierte Aufnahme eingerichtet", "Aucun enregistrement autorisé configuré", "Nessuna registrazione autorizzata", "Geen gelicentieerde opname ingesteld",
-    "Sin grabación autorizada configurada", "Lisanslı kayıt ayarlanmamış", "لم يتم إعداد تسجيل مرخص", "Rekaman berlisensi belum diatur", "尚未配置授权录音")
+    "No recording selected", "Keine Aufnahme ausgewählt", "Aucun enregistrement sélectionné", "Nessuna registrazione selezionata", "Geen opname gekozen",
+    "Ninguna grabación seleccionada", "Kayıt seçilmedi", "لم يتم اختيار تسجيل", "Belum ada rekaman dipilih", "未选择录音")
 MESSAGE(Reset,
     "Factory reset", "Werkseinstellungen", "Réinitialiser", "Ripristina", "Fabrieksinstellingen",
     "Restablecer", "Fabrika ayarları", "إعادة ضبط المصنع", "Reset pabrik", "恢复出厂设置")
