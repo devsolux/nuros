@@ -4,6 +4,7 @@
 //
 //   cmake -S tools/ui-preview -B build/ui-preview && cmake --build build/ui-preview
 //   ./build/ui-preview/nuros_ui_preview build/ui-preview/screens
+//   ./build/ui-preview/nuros_ui_preview_audio build/ui-preview/screens
 
 #include <zlib.h>
 #include <cstdint>
@@ -196,6 +197,56 @@ void dismiss_storage_dialog()
     }
 }
 
+#ifdef NUROS_BOARD_AUDIO
+// Scrolls the settings body (header, body, keyboard) to its end, then back
+// by `up` pixels so a two-line recording row stays fully visible.
+void scroll_to_end(lv_coord_t up)
+{
+    lv_obj_t *body = lv_obj_get_child(lv_screen_active(), 1);
+    lv_obj_update_layout(body);
+    lv_obj_scroll_to_y(body, LV_COORD_MAX, LV_ANIM_OFF);
+    lv_obj_scroll_by(body, 0, up, LV_ANIM_OFF);
+}
+
+// AUDIO profile: the notifications page with the Adhan section.
+int render_audio(const std::string &out)
+{
+    const struct {
+        const char *name;
+        uint8_t locale;
+        Theme theme;
+        const char *file;
+        MediaState state;
+        bool stored;
+    } scenarios[] = {
+        {"audio-alerts-stored", 0, Theme::Dark, "mishary-rashid-alafasy-1-kuwait.mp3", MediaState::Ready, true},
+        {"audio-alerts-downloading", 0, Theme::Light, "adhan-fajr-al-haram-al-maki.mp3", MediaState::Downloading,
+         false},
+        {"audio-alerts-chime", 0, Theme::Dark, "", MediaState::NoCard, false},
+        {"audio-alerts-ar", 7, Theme::Dark, "adhan-fajr-al-haram-al-maki.mp3", MediaState::Ready, true},
+    };
+    for (const auto &s : scenarios) {
+        base_snapshot(s.locale, s.theme, false);
+        std::snprintf(fake.prefs.adhan, sizeof(fake.prefs.adhan), "%s", s.file);
+        fake.prefs.muted = 0;
+        fake.prefs.downloads = 1;
+        fake.prefs.streaming = 1;
+        fake.storage.ready = s.state != MediaState::NoCard;
+        fake.storage.state = fake.storage.ready ? SdState::Ready : SdState::NoCard;
+        fake.media.state = s.state;
+        fake.media.stored = s.stored;
+        fake.media.percent = 42;
+        if (!fake.storage.ready) fake.media.total = fake.media.free = 0;
+        run(2);
+        editor(ui::Page::Alerts);
+        run(2);
+        scroll_to_end(48);
+        capture(out, s.name);
+    }
+    return 0;
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -212,6 +263,9 @@ int main(int argc, char **argv)
     base_snapshot(0, Theme::Dark, false);
     ui_start();
     run(3);
+#ifdef NUROS_BOARD_AUDIO
+    return render_audio(out);
+#endif
     capture(out, "home-en-dark");
 
     const struct {
@@ -266,6 +320,28 @@ int main(int argc, char **argv)
     run(2);
     editor(ui::Page::Menu);
     capture(out, "page-menu-ar");
+
+    // Adhan recording picker, opened from the AUDIO notifications page
+    const struct {
+        const char *name;
+        uint8_t locale;
+        Theme theme;
+        const char *file;
+    } pickers[] = {
+        {"page-adhan", 0, Theme::Dark, "mishary-rashid-alafasy-1-kuwait.mp3"},
+        {"page-adhan-light", 0, Theme::Light, "adhan-fajr-al-haram-al-maki.mp3"},
+        {"page-adhan-chime", 1, Theme::Dark, ""},
+        {"page-adhan-ar", 7, Theme::Dark, "adhan-fajr-al-haram-al-maki.mp3"},
+        {"page-adhan-zh", 9, Theme::Light, "mishary-rashid-alafasy-1-kuwait.mp3"},
+    };
+    for (const auto &p : pickers) {
+        base_snapshot(p.locale, p.theme, false);
+        std::snprintf(fake.prefs.adhan, sizeof(fake.prefs.adhan), "%s", p.file);
+        run(2);
+        editor(ui::Page::Alerts);
+        ui::show(ui::Page::Adhan);
+        capture(out, p.name);
+    }
 
     // microSD format recovery
     const struct {

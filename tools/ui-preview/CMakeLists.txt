@@ -4,6 +4,7 @@
 #   cmake -S tools/ui-preview -B build/ui-preview
 #   cmake --build build/ui-preview
 #   ./build/ui-preview/nuros_ui_preview build/ui-preview
+#   ./build/ui-preview/nuros_ui_preview_audio build/ui-preview
 
 cmake_minimum_required(VERSION 3.22)
 project(nuros_ui_preview LANGUAGES C CXX)
@@ -26,11 +27,18 @@ target_include_directories(lvgl_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/conf ${L
 target_compile_definitions(lvgl_host PUBLIC LV_CONF_INCLUDE_SIMPLE LV_KCONFIG_IGNORE)
 
 set(SRC ${ROOT}/src)
-add_executable(nuros_ui_preview
+set(PREVIEW_SOURCES
     main.cpp
     ${SRC}/ui/screens.cpp ${SRC}/ui/home.cpp ${SRC}/ui/settings.cpp ${SRC}/ui/theme.cpp ${SRC}/ui/strings.cpp
     ${SRC}/ui/nuros_font_20.c ${SRC}/ui/nuros_font_28.c ${SRC}/ui/nuros_clock_96.c
     ${SRC}/app/clock.cpp ${SRC}/app/schedule.cpp ${SRC}/storage/sd_policy.cpp ${SRC}/audio/adhan_catalog.cpp
     ${SRC}/prayer/prayer_settings.cpp ${SRC}/prayer/prayer_calculator.cpp ${SRC}/prayer/prayer_time.cpp)
-target_include_directories(nuros_ui_preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SRC} ${SRC}/prayer ${SRC}/storage)
-target_link_libraries(nuros_ui_preview PRIVATE lvgl_host ZLIB::ZLIB)
+
+# Default (UNKNOWN) profile: every page. The AUDIO build adds the sound and
+# Adhan controls to the notifications page and renders only that page.
+foreach(target nuros_ui_preview nuros_ui_preview_audio)
+    add_executable(${target} ${PREVIEW_SOURCES})
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SRC} ${SRC}/prayer ${SRC}/storage)
+    target_link_libraries(${target} PRIVATE lvgl_host ZLIB::ZLIB)
+endforeach()
+target_compile_definitions(nuros_ui_preview_audio PRIVATE NUROS_BOARD_AUDIO)
