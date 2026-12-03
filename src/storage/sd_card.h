@@ -35,15 +35,6 @@ enum StorageEventId : int32_t {
     SD_STATE_ERROR,    // Card present but unusable; see StorageInfo::fault
 };
 
-struct StorageInfo {
-    SdState state = SdState::NoCard;  // Includes the transient states
-    SdFault fault = SdFault::None;
-    bool ready = false;          // Mounted and accepting new leases
-    bool card_detect = false;    // The board has a card-detect line
-    uint32_t generation = 0;     // Incremented on every successful mount
-    uint64_t total = 0, free = 0;  // Bytes; zero while unknown or not ready
-};
-
 constexpr char kStorageRoot[] = "/sd";
 // Free space every writer must leave on the card.
 constexpr uint64_t kStorageReserveBytes = 1024 * 1024;
@@ -68,6 +59,14 @@ void storage_rescan();
 bool storage_rescan_wait(TickType_t timeout);
 // Recomputes the cached free space after large writes.
 void storage_refresh_capacity();
+// Erases the card in the socket and creates a FAT32 volume (FAT16 up to
+// 2 GB). Only for an explicit, confirmed user request. `card_token` is the
+// StorageInfo::card_token the user saw; the request is rejected when the card
+// is not eligible (sd_can_format), was re-evaluated since, or when the card
+// in the socket has a different CID than the one that failed to mount.
+// Non-blocking; completion increments StorageInfo::formats, and the card is
+// mounted again with the usual events.
+bool storage_format(uint32_t card_token);
 // Minimum free stack of the manager task in bytes, or 0 without a task.
 unsigned storage_stack_headroom();
 // Builds kStorageRoot + "/" + relative. Rejects absolute paths, empty

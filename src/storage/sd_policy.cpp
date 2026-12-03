@@ -24,6 +24,7 @@ SdAction sd_next_action(SdState stable, SdTrigger trigger, bool present, bool de
         return trigger == SdTrigger::Rescan ? SdAction::Mount : SdAction::None;
     case SdState::Debouncing:
     case SdState::Mounting:
+    case SdState::Formatting:
         break;
     }
     return SdAction::None;
@@ -73,9 +74,16 @@ SdNotice sd_notice(SdState from, SdState to)
         return from == SdState::Ready || from == SdState::Error ? SdNotice::Removed : SdNotice::None;
     case SdState::Debouncing:
     case SdState::Mounting:
+    case SdState::Formatting:
         break;
     }
     return SdNotice::None;
+}
+
+bool sd_can_format(SdState state, SdFault fault)
+{
+    return state == SdState::Error &&
+           (fault == SdFault::NoFilesystem || fault == SdFault::Corrupt || fault == SdFault::FormatFailed);
 }
 
 }  // namespace nuros

@@ -10,6 +10,7 @@
 #include "driver/gpio.h"
 #include "driver/sdspi_host.h"
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 #include "ff.h"
@@ -40,7 +41,9 @@ constexpr TickType_t kDetectPoll = pdMS_TO_TICKS(250);
 
 // Request bits accumulated in `requests`; each request also gives the task
 // notification that the card-detect ISR uses.
-constexpr uint32_t kRescan = 1, kProbe = 2, kCapacity = 4, kDrained = 8;
+constexpr uint32_t kRescan = 1, kProbe = 2, kCapacity = 4, kDrained = 8, kFormat = 16;
+// f_mkfs work buffer: larger buffers write the FAT in fewer, longer transfers.
+constexpr size_t kFormatBuffer = 8192, kFormatBufferMin = 4096;
 constexpr EventBits_t kReadyBit = BIT0, kIdleBit = BIT1;
 
 #ifdef NUROS_SD_CD
@@ -53,6 +56,10 @@ std::atomic<TaskHandle_t> task{};
 std::atomic<uint32_t> requests{};
 // Diskio gate: closed while unmounted and immediately on revocation.
 std::atomic<bool> io_open{};
+// While formatting, every transfer re-checks the card-detect switch, so a
+// removal aborts f_mkfs at the next sector instead of after bus timeouts.
+std::atomic<bool> formatting{};
+std::atomic<uint32_t> format_token{};
 StaticEventGroup_t group_storage;
 EventGroupHandle_t group;
 StaticSemaphore_t drained_storage;
@@ -73,6 +80,10 @@ bool registered;        // Diskio and VFS registered for kStorageRoot
 bool unmount_pending;   // Volume revoked, waiting for the last lease
 bool mount_refused;     // A mount was refused while unmount_pending
 bool detect_polled;     // Card-detect interrupt unavailable; sample instead
+// Identity of the card whose FAT volume failed to mount; a format request
+// is executed only for this physical card.
+sdmmc_cid_t failed_cid;
+bool failed_cid_valid;
 SdState stable = SdState::NoCard;
 
 class Bus {
@@ -121,6 +132,7 @@ const char *state_name(SdState state)
     case SdState::Mounting: return "mounting";
     case SdState::Ready: return "ready";
     case SdState::Error: return "error";
+    case SdState::Formatting: return "formatting";
     }
     return "?";
 }
@@ -134,8 +146,10 @@ void settle(SdOutcome to)
     info.state = to.state;
     info.fault = to.fault;
     if (to.state != SdState::Ready) info.total = info.free = 0;
+    if (to.state == SdState::NoCard) info.card_bytes = 0;
     const StorageInfo copy = info;
     portEXIT_CRITICAL(&lock);
+    if (to.state == SdState::NoCard) failed_cid_valid = false;
     if (notice == SdNotice::None) return;
     ESP_LOGI(kTag, "Card %s (fault %u)", state_name(to.state), unsigned(to.fault));
     const int32_t id = notice == SdNotice::Ready ? SD_STATE_READY
@@ -272,6 +286,7 @@ DSTATUS gate_status(BYTE) { return io_open.load() ? 0 : STA_NOINIT; }
 DRESULT gated_read(BYTE, BYTE *buffer, uint32_t sector, UINT count)
 {
     if (!io_open.load()) return RES_NOTRDY;
+    if (formatting.load() && !card_present()) return RES_NOTRDY;
     Bus bus(kIoBusWait);
     if (!bus) return RES_ERROR;  // Surfaces as EIO; the caller decides to retry
     if (!io_open.load()) return RES_NOTRDY;
@@ -281,6 +296,7 @@ DRESULT gated_read(BYTE, BYTE *buffer, uint32_t sector, UINT count)
 DRESULT gated_write(BYTE, const BYTE *buffer, uint32_t sector, UINT count)
 {
     if (!io_open.load()) return RES_NOTRDY;
+    if (formatting.load() && !card_present()) return RES_NOTRDY;
     Bus bus(kIoBusWait);
     if (!bus) return RES_ERROR;
     if (!io_open.load()) return RES_NOTRDY;
@@ -301,6 +317,13 @@ DRESULT gated_control(BYTE, BYTE command, void *buffer)
 const ff_diskio_impl_t kDiskio = {gate_status, gate_status, gated_read, gated_write, gated_control};
 
 // --- Mount and unmount --------------------------------------------------
+
+void set_drive()
+{
+    drive[0] = char('0' + pdrv);
+    drive[1] = ':';
+    drive[2] = 0;
+}
 
 SdMountResult init_card()
 {
@@ -365,9 +388,11 @@ SdMountResult mount()
         reset_interface();
         return result;
     }
-    drive[0] = char('0' + pdrv);
-    drive[1] = ':';
-    drive[2] = 0;
+    const uint64_t card_bytes = uint64_t(card.csd.capacity) * uint64_t(card.csd.sector_size);
+    portENTER_CRITICAL(&lock);
+    info.card_bytes = card_bytes;
+    portEXIT_CRITICAL(&lock);
+    set_drive();
     io_open = true;
     ff_diskio_register(pdrv, &kDiskio);
     esp_vfs_fat_conf_t conf{};
@@ -389,6 +414,9 @@ SdMountResult mount()
     const FRESULT mounted = f_mount(fs, drive, 1);
     if (mounted != FR_OK) {
         ESP_LOGW(kTag, "FAT mount failed (%d)", int(mounted));
+        // Remember which card holds the unreadable volume (see storage_format).
+        failed_cid = card.cid;
+        failed_cid_valid = mounted != FR_DISK_ERR && mounted != FR_NOT_READY;
         io_open = false;
         release_volume();
         reset_interface();
@@ -463,6 +491,93 @@ void refresh_capacity()
 
 // --- State machine ------------------------------------------------------
 
+// Every evaluation of the card in the socket gets a new token, so a format
+// confirmed for an earlier evaluation is rejected.
+void evaluate_card()
+{
+    portENTER_CRITICAL(&lock);
+    info.state = SdState::Mounting;
+    ++info.card_token;
+    portEXIT_CRITICAL(&lock);
+    settle(sd_after_mount(mount(), kDetect));
+}
+
+// Data-area alignment for f_mkfs in sectors: the card's allocation unit
+// (typically 4 MiB), or FatFs's default when the card does not report one.
+UINT format_alignment()
+{
+    const uint32_t sectors = uint32_t(card.ssr.alloc_unit_kb) * 2;
+    return sectors && sectors <= 0x8000 && !(sectors & (sectors - 1)) ? UINT(sectors) : 0;
+}
+
+enum class FormatResult : uint8_t { Refused, Failed, Done };
+
+// Creates a fresh FAT volume on the card that failed to mount. FAT32 for
+// cards of 2 GiB and more, FAT16 below, as in the SD Association's layout.
+FormatResult format_card()
+{
+    supply(true);
+    if (init_card() != SdMountResult::Mounted || !failed_cid_valid ||
+        memcmp(&card.cid, &failed_cid, sizeof(card.cid)) != 0 || (kDetect && !card_present()) ||
+        ff_diskio_get_drive(&pdrv) != ESP_OK) {
+        ESP_LOGW(kTag, "Format refused: card changed or did not initialize");
+        pdrv = FF_DRV_NOT_USED;
+        reset_interface();
+        return FormatResult::Refused;
+    }
+    size_t size = kFormatBuffer;
+    void *work = heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!work) work = heap_caps_malloc(size = kFormatBufferMin, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    FRESULT result = FR_NOT_ENOUGH_CORE;
+    if (work) {
+        set_drive();
+        formatting = true;
+        io_open = true;
+        ff_diskio_register(pdrv, &kDiskio);
+        MKFS_PARM options{};
+        options.fmt = FM_FAT | FM_FAT32;  // FatFs selects FAT32 from 2 GiB on
+        options.n_fat = 2;
+        options.align = format_alignment();
+        ESP_LOGW(kTag, "Formatting %s (%llu MiB) on user request", card.cid.name,
+                 (unsigned long long)((uint64_t(card.csd.capacity) * card.csd.sector_size) >> 20));
+        // Bounded by the card size; every sector transfer is bounded by the
+        // bus and SDSPI timeouts and aborts on removal.
+        result = f_mkfs(drive, &options, work, size);
+        io_open = false;
+        formatting = false;
+        ff_diskio_unregister(pdrv);
+        heap_caps_free(work);
+    }
+    pdrv = FF_DRV_NOT_USED;
+    reset_interface();
+    if (result != FR_OK) ESP_LOGE(kTag, "Format failed (%d)", int(result));
+    return result == FR_OK ? FormatResult::Done : FormatResult::Failed;
+}
+
+void handle_format(uint32_t token)
+{
+    const StorageInfo now = storage_info();
+    bool ok = false;
+    if (!sd_can_format(stable, now.fault) || token != now.card_token || unmount_pending ||
+        (kDetect && !card_present())) {
+        ESP_LOGW(kTag, "Format request rejected");
+    } else {
+        set_state(SdState::Formatting);
+        const FormatResult result = format_card();
+        // Evaluate the socket again: a formatted card mounts; a different
+        // card is mounted or reported on its own merits.
+        evaluate_card();
+        ok = result == FormatResult::Done && stable == SdState::Ready;
+        if (result == FormatResult::Failed && stable == SdState::Error) {
+            settle({SdState::Error, SdFault::FormatFailed});
+        }
+    }
+    portENTER_CRITICAL(&lock);
+    ++info.formats;
+    info.format_ok = ok;
+    portEXIT_CRITICAL(&lock);
+}
+
 void handle(SdTrigger trigger, bool present)
 {
     SdAction action = sd_next_action(stable, trigger, present, kDetect);
@@ -486,8 +601,7 @@ void handle(SdTrigger trigger, bool present)
     case SdAction::Mount:
         break;
     }
-    set_state(SdState::Mounting);
-    settle(sd_after_mount(mount(), kDetect));
+    evaluate_card();
 }
 
 void run(void *)
@@ -528,6 +642,7 @@ void run(void *)
         } else if ((bits & kProbe) || (!woken && !kDetect && stable == SdState::Ready)) {
             handle(SdTrigger::Probe, true);
         }
+        if (bits & kFormat) handle_format(format_token.load());
         if (bits & kCapacity) refresh_capacity();
     }
 }
@@ -602,6 +717,15 @@ bool storage_rescan_wait(TickType_t timeout)
 }
 
 void storage_refresh_capacity() { request(kCapacity); }
+
+bool storage_format(uint32_t card_token)
+{
+    const StorageInfo now = storage_info();
+    if (!task.load() || !sd_can_format(now.state, now.fault) || now.card_token != card_token) return false;
+    format_token = card_token;
+    request(kFormat);
+    return true;
+}
 
 unsigned storage_stack_headroom()
 {

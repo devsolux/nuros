@@ -9,10 +9,11 @@
 #include "network/station.h"
 #include "preferences.h"
 #include "prayer_time.h"
+#include "storage/sd_policy.h"
 
 namespace nuros {
 
-enum class Request : uint8_t { Save, Reset, Rescan, Download, Stop, TestSound };
+enum class Request : uint8_t { Save, Reset, Rescan, Download, Stop, TestSound, FormatCard };
 
 struct Command {
     Request request = Request::Save;
@@ -21,6 +22,7 @@ struct Command {
     PrayerDate manual_date{};
     int hour{}, minute{};
     bool manual{};
+    uint32_t storage_token{};  // FormatCard: StorageInfo::card_token confirmed by the user
 };
 
 enum class Result : uint8_t { Ok, Invalid, Clock, Storage, Wifi };
@@ -46,6 +48,7 @@ struct Snapshot {
     TimeSource time_source = TimeSource::None;
     bool clock_ok{}, schedule_ok{}, online{}, qiyam_active{}, storage_error{};
     MediaInfo media{};
+    StorageInfo storage{};
     unsigned completed{};          // Incremented after every command
     Result result = Result::Ok;
 };

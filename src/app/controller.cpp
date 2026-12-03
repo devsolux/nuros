@@ -113,6 +113,10 @@ void dispatch(Command &cmd)
     case Request::Download: media_download(); break;
     case Request::Stop: media_stop(); break;
     case Request::TestSound: media_alert(); break;
+    case Request::FormatCard:
+        // Destructive: only for the card the user confirmed (token and CID).
+        if (!storage_format(cmd.storage_token)) state.result = Result::Invalid;
+        break;
     }
     ++state.completed;
 }
@@ -268,6 +272,7 @@ void run(void *parameter)
         if (!provision) provision_requested = false;
         else if (!provision_requested) provision_requested = media_download();
         state.media = media_info();
+        state.storage = card;
         xQueueOverwrite(snapshots, &state);
         if (esp_timer_get_time() >= diagnostics_at) {
             log_diagnostics();

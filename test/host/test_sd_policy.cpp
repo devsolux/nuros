@@ -130,3 +130,23 @@ TEST_CASE(sd_notices_follow_stable_transitions)
     CHECK(sd_notice(SdState::NoCard, SdState::NoCard) == SdNotice::None);
     CHECK(sd_notice(SdState::Ready, SdState::Ready) == SdNotice::None);
 }
+
+TEST_CASE(sd_format_only_for_unreadable_file_systems)
+{
+    CHECK(sd_can_format(SdState::Error, SdFault::NoFilesystem));
+    CHECK(sd_can_format(SdState::Error, SdFault::Corrupt));
+    CHECK(sd_can_format(SdState::Error, SdFault::FormatFailed));
+    // Formatting cannot repair hardware, bus or memory faults.
+    CHECK(!sd_can_format(SdState::Error, SdFault::CardInit));
+    CHECK(!sd_can_format(SdState::Error, SdFault::Io));
+    CHECK(!sd_can_format(SdState::Error, SdFault::Bus));
+    CHECK(!sd_can_format(SdState::Error, SdFault::NoMemory));
+    // Never a mounted, absent or busy card.
+    CHECK(!sd_can_format(SdState::Ready, SdFault::None));
+    CHECK(!sd_can_format(SdState::NoCard, SdFault::NoFilesystem));
+    CHECK(!sd_can_format(SdState::Formatting, SdFault::NoFilesystem));
+    CHECK(!sd_can_format(SdState::Mounting, SdFault::Corrupt));
+    // Formatting is transient: no event, no action.
+    CHECK(sd_notice(SdState::Error, SdState::Formatting) == SdNotice::None);
+    CHECK(sd_next_action(SdState::Formatting, SdTrigger::Edge, true, true) == SdAction::None);
+}

@@ -4,14 +4,14 @@
 // dependencies, covered by host tests. The storage manager task samples the
 // hardware and executes the returned actions; it never decides on its own.
 //
-// Stable states are NoCard, Ready and Error. Debouncing and Mounting are
-// transient states that the task publishes while it waits or works.
+// Stable states are NoCard, Ready and Error. Debouncing, Mounting and
+// Formatting are transient states that the task publishes while it works.
 
 #include <cstdint>
 
 namespace nuros {
 
-enum class SdState : uint8_t { NoCard, Debouncing, Mounting, Ready, Error };
+enum class SdState : uint8_t { NoCard, Debouncing, Mounting, Ready, Error, Formatting };
 
 // Why the volume is in the Error state.
 enum class SdFault : uint8_t {
@@ -22,6 +22,7 @@ enum class SdFault : uint8_t {
     Io,            // Card stopped responding while mounted
     Bus,           // Shared bus unavailable or handoff missing
     NoMemory,
+    FormatFailed,  // A user-requested format did not complete
 };
 
 enum class SdTrigger : uint8_t {
@@ -57,6 +58,20 @@ struct SdOutcome {
     SdFault fault;
 };
 
+// Snapshot of the storage manager, copied into the controller snapshot.
+struct StorageInfo {
+    SdState state = SdState::NoCard;  // Includes the transient states
+    SdFault fault = SdFault::None;
+    bool ready = false;            // Mounted and accepting new leases
+    bool card_detect = false;      // The board has a card-detect line
+    bool format_ok = false;        // Result of the latest format request
+    uint32_t generation = 0;       // Incremented on every successful mount
+    uint32_t card_token = 0;       // Incremented on every card evaluation
+    uint32_t formats = 0;          // Completed format requests
+    uint64_t total = 0, free = 0;  // Volume bytes; zero while unknown or not ready
+    uint64_t card_bytes = 0;       // Raw card capacity; zero without a card
+};
+
 // `stable` is NoCard, Ready or Error. `present` is the debounced card-detect
 // level; callers without a card-detect line pass true.
 SdAction sd_next_action(SdState stable, SdTrigger trigger, bool present, bool detect_line);
@@ -73,5 +88,9 @@ SdOutcome sd_after_mount(SdMountResult result, bool detect_line);
 
 // Event to broadcast for a transition between stable states.
 SdNotice sd_notice(SdState from, SdState to);
+
+// Formatting is offered only for a card that initialized correctly but holds
+// no readable FAT volume. Hardware and bus faults cannot be fixed by it.
+bool sd_can_format(SdState state, SdFault fault);
 
 }  // namespace nuros
