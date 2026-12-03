@@ -1,0 +1,258 @@
+// Host-side UI preview: renders the NurOS LVGL screens with representative
+// controller snapshots and writes 480 x 480 PNG files. The firmware UI sources
+// are compiled unchanged; SDK-specific functions are replaced by stubs here.
+//
+//   cmake -S tools/ui-preview -B build/ui-preview && cmake --build build/ui-preview
+//   ./build/ui-preview/nuros_ui_preview build/ui-preview/screens
+
+#include <zlib.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+#include "app/controller.h"
+#include "board/display.h"
+#include "esp_app_desc.h"
+#include "lvgl.h"
+#include "ui/screens.h"
+#include "ui/ui.h"
+
+using namespace nuros;
+
+// ---------------------------------------------------------------------------
+// SDK stubs
+// ---------------------------------------------------------------------------
+namespace {
+Snapshot fake;
+uint32_t tick_ms;
+uint16_t framebuffer[480 * 480];
+}  // namespace
+
+extern "C" const esp_app_desc_t *esp_app_get_description(void)
+{
+    static const esp_app_desc_t desc = {"1.0.0"};
+    return &desc;
+}
+extern "C" void board_brightness(unsigned) {}
+
+namespace nuros {
+bool controller_send(const Command &command)
+{
+    if (command.request == Request::Save) fake.prefs = command.prefs;
+    ++fake.completed;
+    fake.result = Result::Ok;
+    return true;
+}
+bool controller_read(Snapshot &snapshot)
+{
+    snapshot = fake;
+    return true;
+}
+}  // namespace nuros
+
+// ---------------------------------------------------------------------------
+// PNG output
+// ---------------------------------------------------------------------------
+namespace {
+
+void put32(std::vector<uint8_t> &out, uint32_t value)
+{
+    for (int shift = 24; shift >= 0; shift -= 8) out.push_back(uint8_t(value >> shift));
+}
+
+void chunk(std::vector<uint8_t> &out, const char *type, const std::vector<uint8_t> &data)
+{
+    put32(out, uint32_t(data.size()));
+    const size_t start = out.size();
+    out.insert(out.end(), type, type + 4);
+    out.insert(out.end(), data.begin(), data.end());
+    put32(out, uint32_t(crc32(0, out.data() + start, uInt(out.size() - start))));
+}
+
+bool write_png(const std::string &path)
+{
+    std::vector<uint8_t> raw;
+    raw.reserve(480 * (480 * 3 + 1));
+    for (int y = 0; y < 480; ++y) {
+        raw.push_back(0);
+        for (int x = 0; x < 480; ++x) {
+            const uint16_t c = framebuffer[y * 480 + x];
+            raw.push_back(uint8_t(((c >> 11) & 0x1F) * 255 / 31));
+            raw.push_back(uint8_t(((c >> 5) & 0x3F) * 255 / 63));
+            raw.push_back(uint8_t((c & 0x1F) * 255 / 31));
+        }
+    }
+    uLongf size = compressBound(uLong(raw.size()));
+    std::vector<uint8_t> packed(size);
+    if (compress2(packed.data(), &size, raw.data(), uLong(raw.size()), 6) != Z_OK) return false;
+    packed.resize(size);
+    std::vector<uint8_t> png = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    std::vector<uint8_t> header;
+    put32(header, 480);
+    put32(header, 480);
+    header.insert(header.end(), {8, 2, 0, 0, 0});
+    chunk(png, "IHDR", header);
+    chunk(png, "IDAT", packed);
+    chunk(png, "IEND", {});
+    FILE *file = std::fopen(path.c_str(), "wb");
+    if (!file) return false;
+    const bool ok = std::fwrite(png.data(), 1, png.size(), file) == png.size();
+    return std::fclose(file) == 0 && ok;
+}
+
+void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
+{
+    const auto *src = reinterpret_cast<const uint16_t *>(pixels);
+    const int width = area->x2 - area->x1 + 1;
+    for (int y = area->y1; y <= area->y2; ++y) {
+        std::memcpy(&framebuffer[y * 480 + area->x1], src, size_t(width) * 2);
+        src += width;
+    }
+    lv_display_flush_ready(display);
+}
+
+uint32_t tick() { return tick_ms; }
+
+void run(int steps)
+{
+    for (int i = 0; i < steps; ++i) {
+        tick_ms += 260;
+        lv_timer_handler();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scenarios
+// ---------------------------------------------------------------------------
+void base_snapshot(uint8_t locale, Theme theme, bool twelve)
+{
+    fake = {};
+    Preferences &p = fake.prefs;
+    p.configured = 1;
+    p.locale = locale;
+    p.theme = uint8_t(theme);
+    p.twelve_hour = twelve;
+    p.prayer.latitude = 52.52;
+    p.prayer.longitude = 13.405;
+    for (unsigned i = 0; i < zone_count; ++i) {
+        if (std::strcmp(zones[i].name, "Europe/Berlin") == 0) p.zone = uint8_t(i);
+    }
+    p.wifi = 1;
+    p.idle_minutes = 3;
+    fake.time_source = TimeSource::Network;
+    fake.clock_ok = true;
+    fake.schedule_ok = true;
+    fake.online = true;
+    fake.date = {2026, 12, 3};
+    fake.hijri = {1448, 6, 12};
+    fake.minute = 13 * 60 + 21;
+    const uint16_t times[] = {372, 485, 724, 832, 974, 1079, 230};
+    std::memcpy(fake.times, times, sizeof(times));
+    fake.window = 2;
+    fake.next_slot = 3;
+    fake.next_minute = 832;
+    fake.remaining = 30 * 60 + 48;
+    fake.progress = 713;
+    fake.media = {MediaState::Ready, 7948ull << 20, 7311ull << 20};
+}
+
+void capture(const std::string &directory, const std::string &name)
+{
+    run(4);
+    lv_display_trigger_activity(nullptr);
+    lv_refr_now(nullptr);
+    const std::string path = directory + "/" + name + ".png";
+    std::printf("%s %s\n", write_png(path) ? "wrote" : "FAILED", path.c_str());
+}
+
+void editor(ui::Page page)
+{
+    ui::wizard = false;
+    ui::open_editor(page, ui::Page::Menu);
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    const std::string out = argc > 1 ? argv[1] : ".";
+    lv_init();
+    lv_tick_set_cb(tick);
+    lv_display_t *display = lv_display_create(480, 480);
+    static uint8_t buffer[480 * 48 * 2];
+    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(display, buffer, nullptr, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, flush);
+
+    base_snapshot(0, Theme::Dark, false);
+    ui_start();
+    run(3);
+    capture(out, "home-en-dark");
+
+    const struct {
+        const char *name;
+        uint8_t locale;
+        Theme theme;
+        bool twelve;
+    } homes[] = {
+        {"home-en-light", 0, Theme::Light, false}, {"home-en-12h", 0, Theme::Dark, true},
+        {"home-de", 1, Theme::Dark, false},        {"home-tr", 6, Theme::Light, false},
+        {"home-ar", 7, Theme::Dark, false},        {"home-zh", 9, Theme::Dark, true},
+        {"home-id", 8, Theme::Light, false},
+    };
+    for (const auto &h : homes) {
+        base_snapshot(h.locale, h.theme, h.twelve);
+        run(2);
+        ui::go_home();
+        capture(out, h.name);
+    }
+
+    base_snapshot(0, Theme::Dark, false);
+    fake.clock_ok = false;
+    fake.schedule_ok = false;
+    fake.time_source = TimeSource::None;
+    run(2);
+    ui::go_home();
+    capture(out, "home-need-clock");
+
+    base_snapshot(0, Theme::Dark, false);
+    run(2);
+    ui::go_home();
+    fake.alert = 3;
+    capture(out, "alert-overlay");
+    fake.alert = -1;
+    run(2);
+
+    const struct {
+        const char *name;
+        ui::Page page;
+    } pages[] = {
+        {"menu", ui::Page::Menu},         {"location", ui::Page::Location}, {"datetime", ui::Page::DateTime},
+        {"prayer", ui::Page::Prayer},     {"adjustments", ui::Page::Adjustments},
+        {"alerts", ui::Page::Alerts},     {"display", ui::Page::Display},   {"wifi", ui::Page::Wifi},
+        {"device", ui::Page::Device},     {"reset", ui::Page::Reset},       {"language", ui::Page::Language},
+    };
+    for (const auto &p : pages) {
+        editor(p.page);
+        capture(out, std::string("page-") + p.name);
+    }
+
+    base_snapshot(7, Theme::Light, false);
+    run(2);
+    editor(ui::Page::Menu);
+    capture(out, "page-menu-ar");
+
+    // First-run wizard
+    base_snapshot(0, Theme::Dark, false);
+    fake.prefs.configured = 0;
+    run(2);
+    for (int step = 0; step < ui::kWizardStepCount; ++step) {
+        ui::go_home();
+        ui::wizard = true;
+        ui::wizard_step = step;
+        ui::show(ui::kWizardSteps[step]);
+        capture(out, "wizard-" + std::to_string(step + 1));
+    }
+    return 0;
+}
