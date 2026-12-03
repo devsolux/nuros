@@ -1,17 +1,17 @@
 # Installation and recovery
 
-These procedures have not yet been validated on physical hardware. Flash only an identified board whose original firmware you have backed up. Keep the device isolated from mains loads and identify its memory and capability variant before uploading. [Hardware](HARDWARE.md)
+The upload and first boot below were validated on one reference unit (a relay variant, macOS workstation, PlatformIO CLI); recovery, the audio profile and the other steps are not yet validated on hardware. Flash only an identified board, preferably after backing up its original firmware. Keep the device isolated from mains loads and identify its memory and capability variant before uploading. [Hardware](HARDWARE.md)
 
 ## Workstation
 
 1. Install Git, VS Code and the PlatformIO IDE extension. Open the nuros folder containing platformio.ini. The first dependency resolution needs network access. The PlatformIO terminal provides the pio command. [VS Code](https://code.visualstudio.com/download) · [PlatformIO IDE for VS Code](https://docs.platformio.org/en/latest/integration/ide/vscode.html) · [Git](https://git-scm.com/downloads)
 2. Use a USB data cable. The reference board uses a CH340C USB-to-UART bridge. If it does not enumerate, check the cable, OS serial permissions and the driver for the identified bridge. [WCH driver downloads](https://www.wch-ic.com/downloads/category/30.html)
-3. In the PlatformIO terminal run `pio device list`. Compare the port list before and after connecting the board. Examples include COM5, /dev/ttyUSB0 or /dev/cu.wchusbserial*. Close other serial monitors before upload.
+3. In the PlatformIO terminal run `pio device list`. Compare the port list before and after connecting the board. The CH340C reports USB ID 1A86:7523. Examples include COM5, /dev/ttyUSB0, /dev/cu.usbserial-* (macOS built-in driver) or /dev/cu.wchusbserial* (WCH driver). Close other serial monitors before upload. Outside VS Code, PlatformIO installs the CLI as `~/.platformio/penv/bin/pio` on macOS and Linux.
 4. Choose **Project Tasks → nuros-unknown** by default. Choose **nuros-relay** or **nuros-audio** only after documenting the variant. A board product name alone cannot identify its amplifier or relay routing. A relay board becomes an audio board by moving three 0 Ω links; do this before uploading nuros-audio. [Converting a relay board](HARDWARE.md#converting-a-relay-board-to-audio)
 
 ## Back up the identified unit
 
-Before any firmware write, back up the board and confirm that it can be recovered. Record its PCB markings, bridge, chip, flash size, security state and original boot behavior. Use the PlatformIO-packaged esptool 5 CLI or an equivalent matching installation. Replace PORT with the actual USB bridge port. The following example reads full flash to a new private file on the workstation.
+Back up the board before the first firmware write and confirm that it can be recovered. Skipping the backup is the owner's decision; the factory firmware then cannot be restored from the workstation. Record its PCB markings, bridge, chip, flash size, security state and original boot behavior. Use the PlatformIO-packaged esptool 5 CLI or an equivalent matching installation. Replace PORT with the actual USB bridge port. The following example reads full flash to a new private file on the workstation.
 
 ```sh
 esptool --chip esp32s3 --port PORT read-flash 0 ALL original-board.bin
@@ -33,7 +33,15 @@ pio run -e nuros-unknown -t upload --upload-port PORT
 pio device monitor --port PORT --baud 115200
 ```
 
-PlatformIO writes firmware.bin, partitions.bin and bootloader.bin under .pio/build/ENVIRONMENT/. The upload task selects the corresponding offsets. A standalone firmware.bin is an application image. The partition plan assumes 16 MiB flash and includes a 64 KiB core-dump partition. [Partition layout](ARCHITECTURE.md#partition-layout)
+PlatformIO writes firmware.bin, partitions.bin and bootloader.bin under .pio/build/ENVIRONMENT/. The upload task writes them at 0x0 (bootloader), 0x8000 (partition table) and 0x10000 (application), verifies each hash and resets the board through the CH340C auto-reset lines. A standalone firmware.bin is an application image. The partition plan assumes 16 MiB flash and includes a 64 KiB core-dump partition. [Partition layout](ARCHITECTURE.md#partition-layout)
+
+The first upload replaces the factory firmware but leaves the rest of the flash, including the previous firmware's settings area, in place. On the reference unit this caused no settings error. If **Settings** reports a storage error after the first start, use **Factory reset**. Alternatively erase the whole chip once before uploading, which also removes any remaining factory data:
+
+```sh
+pio run -e nuros-unknown -t erase --upload-port PORT
+```
+
+A healthy first start logs, in this order: the 2nd stage bootloader with QIO at 80 MHz and 16 MB flash, the four partitions (nvs, phy_init, factory, coredump), `Found 8MB PSRAM device` and `SPI SRAM memory test OK`, `NurOS 1.0.0, profile UNKNOWN` (or the selected profile), the ST7701 panel and the GT911 touch ID, then the controller's reset reason and heap and stack diagnostics. Without a microSD card, `storage: Card initialization: ESP_ERR_TIMEOUT` is expected and may be followed by a GPIO driver warning about GPIO 42, the card's chip select.
 
 If auto-reset fails on a documented CH340C revision, close the monitor and use the board's marked BOOT/RESET sequence for ROM download mode. Identify the buttons from the revision's documentation first. If flash size or PSRAM initialization disagrees with the build, stop and review the board profile. A blank panel or absent touch requires checking the board revision and panel/touch initialization log. Avoid exploratory shared-pin changes.
 
