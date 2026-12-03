@@ -9,31 +9,34 @@ Visual notifications work on all profiles. Select the AUDIO profile only for a v
 | Mute | Off | Prayer times are heard without changing settings. |
 | Volume | 50% | |
 | Prayer alerts | All five on | Fajr, Dhuhr, Asr, Maghrib and Isha. |
-| Adhan | Mishary Rashid Alafasy 1 — Kuwait (1.8 MiB) | A general Adhan, suitable for all five prayers. **Chime only** and the other recordings are in the picker. |
+| Adhan | Mishary Rashid Alafasy 1 — Kuwait (1.8 MiB) | The general Adhan, for Dhuhr, Asr, Maghrib and Isha. **Chime only** and the other recordings are in the picker. |
+| Fajr Adhan | Mishary Rashid Alafasy 3 — Fajr Kuwait (1.4 MiB) | The Fajr Adhan adds *as-salatu khayrun min an-nawm*. **Same as other prayers** plays the Adhan above at Fajr too. |
 | Allow downloads | On | Copies the selected recording to an inserted SD card. |
 | Allow online streaming | On | Streams it when no verified copy is on a card. |
 | Wi-Fi | Off | Nothing is downloaded or streamed until you turn Wi-Fi on. |
 
-Turning on Wi-Fi is the consent for online media. Both media switches default to on so that the selected Adhan works once a connection exists, and either switch turns its part off. A new device therefore plays the chime until Wi-Fi is on. It then streams the default Adhan, or downloads it to an inserted card and plays it offline from then on. Wi-Fi credentials stay in RAM, so after a power loss the device has no connection until you enter them again. A verified copy on the card keeps working then, which makes the card the reliable source. [Security](SECURITY.md)
+Turning on Wi-Fi is the consent for online media. Both media switches default to on so that the selected Adhan works once a connection exists, and either switch turns its part off. A new device therefore plays the chime until Wi-Fi is on. It then streams the default recordings, or downloads both to an inserted card and plays them offline from then on. Wi-Fi credentials stay in RAM, so after a power loss the device has no connection until you enter them again. A verified copy on the card keeps working then, which makes the card the reliable source. [Security](SECURITY.md)
 
 ## Choosing an Adhan
 
-On the AUDIO profile, **Settings → Notifications and sound → Adhan** shows the selected recording with its region and download size. Tap it to open the picker. Choose a region; each entry shows how many recordings it holds. Each row shows the title and the size in MiB, rounded to one decimal. The Arabic interface shows the Arabic title when the release lists one. **Chime only** uses the built-in chime.
+On the AUDIO profile, **Settings → Notifications and sound → Adhan** shows two selections, each with its region and download size: the Adhan for Dhuhr, Asr, Maghrib and Isha, and below it the Fajr Adhan (marked *Fajr*). Tap either to open its picker. Choose a region; each entry shows how many recordings it holds. Each row shows the title and the size in MiB, rounded to one decimal. The Arabic interface shows the Arabic title when the release lists one. **Chime only** uses the built-in chime.
 
-Tapping a row chooses it and plays it once, so you hear what you choose. The picker stays open, so several recordings can be compared. A bar below the list shows the state (a hint, *Playing*, offline or failed) and **Stop playback** while a preview plays. Tapping another row stops the current preview and starts the new one. Leaving the picker stops it as well. **Back** returns with the choice in the page's draft, and **Save** applies it.
+The Fajr picker opens on **Fajr recordings**, the 16 recordings whose name marks them as a Fajr Adhan; the regions follow, so any recording can be chosen for Fajr. Its first row, **Same as other prayers**, plays the Adhan above at Fajr; if that is the chime, the chime plays. There is no separate chime-only choice for Fajr.
 
-A preview plays the verified copy on the card when the tapped recording is the saved one; otherwise it streams. It uses the volume shown on the page. Because you asked for it, mute and the streaming switch do not apply, but Wi-Fi must be connected for a stream. Without a connection the bar says so at once. A preview never interrupts a prayer alert: during an alert, taps only change the choice, and a prayer time that begins during a preview replaces it. A preview never falls back to the chime.
+Tapping a row chooses it and plays it once, so you hear what you choose. The picker stays open, so several recordings can be compared. A bar below the list shows the state (a hint, *Playing*, offline or failed) and **Stop playback** while a preview plays. Tapping another row stops the current preview and starts the new one. **Same as other prayers** previews the Adhan of the other prayers. Leaving the picker stops it as well. **Back** returns with the choice in the page's draft, and **Save** applies it.
+
+A preview plays the verified copy on the card when the tapped recording is one of the saved selections; otherwise it streams. It uses the volume shown on the page. Because you asked for it, mute and the streaming switch do not apply, but Wi-Fi must be connected for a stream. Without a connection the bar says so at once. A preview never interrupts a prayer alert: during an alert, taps only change the choice, and a prayer time that begins during a preview replaces it. A preview never falls back to the chime.
 
 The picker lists 231 MP3 recordings in nine regions. Each region is a release of this repository, tagged `adhan-<region>`, and each recording is one release asset. The catalog is embedded at build time with the exact size and SHA-256 digest of every file. The device never queries the GitHub API and never downloads a listing. [Collection](adhan/README.md) · [Catalog](../src/audio/adhan_catalog.h)
 
-Below the selection, a status line says where the saved recording will play from:
+Below the selections, a status line says where the saved recordings will play from. It covers both and appears only while the page shows the saved choices:
 
 | Status | Condition |
 | --- | --- |
 | Downloading, with a progress bar | A download is running. |
-| Saved on the SD card. Plays offline. | A copy was verified on the mounted card. |
-| Not enough free space on the SD card | The latest download did not fit (file plus 1 MiB reserve). |
-| Turn on Wi-Fi to download or stream it | Wi-Fi is off and no verified copy exists; until then the chime plays. |
+| Saved on the SD card. Plays offline. | Copies of both recordings were verified on the mounted card. |
+| Not enough free space on the SD card | A download of the latest attempt did not fit (file plus 1 MiB reserve). |
+| Turn on Wi-Fi to download or stream it | Wi-Fi is off and a recording has no verified copy; until then the chime plays for it. |
 | Not on the SD card yet. Downloads when online. | A card is mounted and downloads are allowed. |
 | Streams online at prayer time. | No card or downloads off, and streaming is allowed. |
 | Insert an SD card and allow downloads, or allow online streaming. | Neither path is allowed. |
@@ -42,9 +45,9 @@ Below the selection, a status line says where the saved recording will play from
 
 ## Source selection
 
-At a fresh enabled boundary, the media task tries these sources in order and plays the first that works:
+At a fresh enabled boundary, the media task tries these sources in order and plays the first that works. At Fajr, *selected recording* means the Fajr selection, or the Adhan when Fajr uses **Same as other prayers**.
 
-1. Your own recording at the card root: `adhan.mp3`, then `adhan.wav`.
+1. Your own recording at the card root: at Fajr `adhan-fajr.mp3` and `adhan-fajr.wav` first, then at every prayer `adhan.mp3`, then `adhan.wav`.
 2. The selected recording, from a copy on the card whose digest was verified since the card was mounted.
 3. The same recording streamed from its GitHub release, if online streaming is allowed and Wi-Fi is connected.
 4. The synthesized chime.
@@ -53,12 +56,12 @@ Once a source is audible, a failure ends playback: a card removed or a connectio
 
 ## Offline first: copy on the card
 
-Whenever a card is mounted and a recording is selected, the media task checks the card for it. This happens after boot, after a card is inserted or swapped, after a new selection and after a change of download permission. A copy found on the card is read in full and checked against the catalog size and SHA-256 once per mount. Only a verified copy plays.
+Whenever a card is mounted and a recording is selected, the media task checks the card for it: the Adhan first, then the Fajr Adhan if it is a different recording. This happens after boot, after a card is inserted or swapped, after a new selection and after a change of download permission. A copy found on the card is read in full and checked against the catalog size and SHA-256 once per mount. Only a verified copy plays.
 
-When no copy exists, **Allow downloads** is on, Wi-Fi is connected and the clock is valid, the media task downloads the recording. The valid clock is needed for certificate checks.
+When no copy exists, **Allow downloads** is on, Wi-Fi is connected and the clock is valid, the media task downloads the recording. The valid clock is needed for certificate checks. One progress bar covers both downloads. If one recording fails, the other is still checked and downloaded, and the failed one is retried.
 
 - The copy is stored as `/nuros/<sha256>.mp3`. Identical audio listed under several titles is stored once.
-- Before staging, the card needs the remaining bytes of the file plus a 1 MiB reserve. [Storage](STORAGE.md)
+- Before staging, the card needs the remaining bytes of that file plus a 1 MiB reserve. [Storage](STORAGE.md)
 - Data is staged in `/nuros/<sha256>.part`. An interrupted download resumes with an HTTP range request. If the server sends the whole file instead, the staged prefix must match it byte for byte.
 - After flush, sync and a size and SHA-256 check, a same-directory rename creates the final file.
 - A complete staging file with the wrong digest is renamed `/nuros/<sha256>.bad` and kept for inspection. The next attempt starts over. While an older `.bad` file exists, the staging file stays where it is and that recording is not downloaded again until one of the two files is removed.
@@ -74,7 +77,7 @@ Without a verified copy, the recording is streamed at prayer time from its relea
 
 ## Scenarios
 
-The tables assume the AUDIO profile and a selected recording, which a new device has by default. A user `adhan.mp3` or `adhan.wav` on the card always plays first.
+The tables assume the AUDIO profile and a selected recording, which a new device has by default. At Fajr they apply to the Fajr selection. A user `adhan.mp3` or `adhan.wav` on the card always plays first, and at Fajr `adhan-fajr.mp3` or `adhan-fajr.wav` before it.
 
 ### At a prayer time
 
@@ -88,7 +91,7 @@ Requires a valid clock, that prayer's alert on, sound on and volume above zero. 
 | Inserted | No | Yes | Off | Chime |
 | None or removed | — | Yes | On | Stream |
 | None or removed | — | No | Any | Chime |
-| Any | — | Any | Any, but **Chime only** selected | Chime |
+| Any | — | Any | Any, but **Chime only** selected (at Fajr: **Same as other prayers** with **Chime only**) | Chime |
 
 Further cases:
 
@@ -97,12 +100,15 @@ Further cases:
 - No source can start within 15 s of the boundary: no sound. The visual alert still appears.
 - Audible playback fails halfway: playback ends. Nothing replaces it.
 - A missed prayer time is never replayed, even after a restart or reconnect.
+- At Fajr only the Fajr recording is considered. If its copy is missing and it cannot stream, the chime plays; the Adhan of the other prayers is not used instead.
 
 ### Downloads
 
 | Situation | Result |
 | --- | --- |
-| Card inserted, downloads on, Wi-Fi connected, clock valid | Downloads; progress on the settings page |
+| Card inserted, downloads on, Wi-Fi connected, clock valid | Downloads the Adhan, then a different Fajr Adhan; one progress bar on the settings page |
+| Fajr uses **Same as other prayers**, or both selections are the same recording | One copy serves both |
+| One of the two recordings fails | The other is still stored; the failed one is retried |
 | No card | Nothing to download; streams at prayer time if allowed |
 | Card removed during a download | Stops at once; the staging file stays on that card and resumes when it returns |
 | Different card inserted | Checked and downloaded for that card |
@@ -122,6 +128,7 @@ Further cases:
 | Wi-Fi connected | Streams the tapped recording once |
 | No Wi-Fi and no verified copy | The bar asks to connect to Wi-Fi; nothing plays |
 | **Chime only** tapped | The chime plays once |
+| **Same as other prayers** tapped in the Fajr picker | The Adhan of the other prayers plays once (in the draft, before Save) |
 | Another row tapped | The previous preview stops; the new one plays |
 | **Stop playback**, **Back**, or leaving the picker (including the idle return to the home screen) | The preview stops |
 | A prayer time begins | The Adhan for that prayer replaces the preview |
@@ -143,10 +150,10 @@ A transfer starts on each trigger: a new card, a new selection, a change of down
 
 ## Your own recording
 
-A file you add takes precedence over the catalog. Use a recording you have permission to reproduce, and place it at the root of a FAT-formatted microSD.
+A file you add takes precedence over the catalog. Use a recording you have permission to reproduce, and place it at the root of a FAT-formatted microSD. `adhan.*` plays at every prayer; `adhan-fajr.*`, in the same formats, plays at Fajr before it.
 
-- **`adhan.mp3`**: MPEG audio Layer III, mono or stereo, 8 to 48 kHz, starting with an ID3v2 tag or a frame header.
-- **`adhan.wav`**: canonical RIFF/WAVE PCM, signed little-endian 16-bit mono at 16,000 Hz, a 16-byte fmt chunk and a single data chunk starting at byte 44. Additional metadata chunks require conversion.
+- **`adhan.mp3`**, **`adhan-fajr.mp3`**: MPEG audio Layer III, mono or stereo, 8 to 48 kHz, starting with an ID3v2 tag or a frame header.
+- **`adhan.wav`**, **`adhan-fajr.wav`**: canonical RIFF/WAVE PCM, signed little-endian 16-bit mono at 16,000 Hz, a 16-byte fmt chunk and a single data chunk starting at byte 44. Additional metadata chunks require conversion.
 
 Both formats are limited to 16 MiB. For example, on a desktop with FFmpeg:
 
@@ -170,6 +177,6 @@ The firmware reads its catalog from `docs/adhan/links.json`:
 
 The generator checks names, sizes, digests, URLs and region tags. Its `--check` mode fails in CI when the generated table is out of date.
 
-Publish changed audio under a new file name. Released firmware keeps the old digest and would reject replaced content as a failed download. Removing a file from the catalog turns a saved selection of it into the chime. The default recording (`NUROS_DEFAULT_ADHAN` in the catalog header) must stay listed and must not be a Fajr Adhan; the host tests check both. New regions show their release title until they receive a translation.
+Publish changed audio under a new file name. Released firmware keeps the old digest and would reject replaced content as a failed download. Removing a file from the catalog turns a saved selection of it into the chime. The default recordings (`NUROS_DEFAULT_ADHAN` and `NUROS_DEFAULT_FAJR_ADHAN` in the catalog header) must stay listed; the first must not be a Fajr Adhan and the second must be one. The host tests check this. A recording counts as a Fajr Adhan when `fajr` is a hyphen-separated word of its file name, so name Fajr recordings accordingly. New regions show their release title until they receive a translation.
 
 NurOS bundles no recording. The catalog records each file's title, size and digest, but not its creator, permission or license. Whoever publishes a release is responsible for the right to distribute its recordings. [Notices](../NOTICE.md)

@@ -20,6 +20,7 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - One-time preview in the Adhan picker: tapping a recording chooses it and plays it once, from the verified card copy or a stream. A bar below the list shows the state and a Stop button. Leaving the picker stops the preview, and a preview never interrupts a prayer alert.
 - Automatic download retries after 1, 5 and 15 minutes, then hourly. A transfer that receives nothing for 20 s or loses Wi-Fi ends early instead of waiting for its overall limit.
 - Adhan status messages for a full SD card and for Wi-Fi being off.
+- A separate Fajr Adhan, which adds *as-salatu khayrun min an-nawm*. Its picker opens on the 16 recordings labelled Fajr, and **Same as other prayers** uses the general Adhan at Fajr. Both recordings are downloaded to the card and verified, and a user's `adhan-fajr.mp3` or `adhan-fajr.wav` plays first at Fajr.
 - Task watchdog supervision, core dumps to flash and periodic heap and stack diagnostics.
 - Manufacturer-verified 16 MHz panel timing and GT911 touch detection at either I²C address.
 - Host unit tests for calculation, civil time, scheduling and localization, and a host UI preview renderer.
@@ -30,10 +31,10 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 
 - Sound is on by default (mute off, volume 50%), so the Adhan plays at prayer times without changing settings first. Settings saved earlier keep their mute choice.
 - **Allow downloads** and **Allow online streaming** are on by default. Wi-Fi stays off until the user turns it on, which is the consent for online media. With a card inserted the selection is downloaded; without one, or until the copy is verified, it is streamed. Settings saved earlier keep their choices.
-- A new device has an Adhan selected: Mishary Rashid Alafasy 1 — Kuwait, a general Adhan for all five prayers. **Chime only** remains in the picker, and settings saved earlier keep their choice.
+- A new device has recordings selected: Mishary Rashid Alafasy 1 — Kuwait for Dhuhr through Isha and Mishary Rashid Alafasy 3 — Fajr Kuwait for Fajr. **Chime only** remains in the picker.
 - A source that fails after it became audible ends playback. A partly played Adhan is no longer followed by another source or the chime.
 - The home screen shows the SD card icon whenever a card is mounted, on every profile.
-- Preferences schema 2 stores the selected recording. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
+- Preferences schema 3 stores the selected recordings for the Adhan and the Fajr Adhan. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
 - The media task stack grows from 10 KiB to 20 KiB, and the I²S DMA ring from 4 KiB to 11.25 KiB, for MP3 decoding and streaming.
 
 ### Removed

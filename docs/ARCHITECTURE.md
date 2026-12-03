@@ -12,7 +12,7 @@ NurOS is a single ESP-IDF application running on the SDK's FreeRTOS kernel. The 
 | Preferences | `src/storage` | Validated values | NVS schema, validation, factory reset and alert ledger. Called only by the controller. |
 | Station | `src/network` | Session credentials, ESP-IDF events | Station mode, bounded reconnects, SNTP. Callbacks publish atomic flags only. |
 | Storage manager | `src/storage/sd_card.*`, `src/storage/sd_policy.*` | Card-detect interrupt, rescan and probe requests | Sole owner of the microSD volume lifecycle on all profiles: debounce, mount, unmount, interface reset, leases, capacity and `NUROS_STORAGE_EVENT`. Never writes files; formats an unreadable card only on a confirmed user request. [Storage](STORAGE.md) |
-| Media task (AUDIO) | `src/audio` | One-slot job queue, embedded recording catalog | SD files under storage leases, HTTPS client, MP3 decoder and I²S output; prayer playback, one-time previews, verified card copies of the selected recording with timed retries, streaming and cancellation. [Audio](AUDIO.md) |
+| Media task (AUDIO) | `src/audio` | One-slot job queue, embedded recording catalog | SD files under storage leases, HTTPS client, MP3 decoder and I²S output; prayer playback, one-time previews, verified card copies of the selected Adhan and Fajr Adhan with timed retries, streaming and cancellation. [Audio](AUDIO.md) |
 
 ## Data flow and concurrency
 
