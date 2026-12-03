@@ -15,6 +15,7 @@
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
 #include "schedule.h"
+#include "storage/sd_card.h"
 
 namespace nuros {
 namespace {
@@ -108,7 +109,7 @@ void dispatch(Command &cmd)
         }
         state.result = Result::Storage;
         break;
-    case Request::Rescan: media_rescan(); break;
+    case Request::Rescan: storage_rescan(); break;
     case Request::Download: media_download(); break;
     case Request::Stop: media_stop(); break;
     case Request::TestSound: media_alert(); break;
@@ -210,10 +211,10 @@ void log_diagnostics()
              unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
              unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM)));
     // ESP-IDF reports stack high-water marks in bytes.
-    ESP_LOGI(kTag, "Stack headroom controller %u, ui %u, media %u bytes",
+    ESP_LOGI(kTag, "Stack headroom controller %u, ui %u, media %u, storage %u bytes",
              unsigned(uxTaskGetStackHighWaterMark(nullptr)),
              ui_task ? unsigned(uxTaskGetStackHighWaterMark(ui_task)) : 0u,
-             media_stack_headroom());
+             media_stack_headroom(), storage_stack_headroom());
 }
 
 void run(void *parameter)
@@ -236,11 +237,15 @@ void run(void *parameter)
     activate_zone(state.prefs.zone, state.prefs.zone_rule);
     media_configure(state.prefs);
     // Publish before SD access so that first-run controls appear immediately.
+    // The storage manager mounts in the background and never writes to the
+    // card on its own; preferences stay in NVS.
     xQueueOverwrite(snapshots, &state);
-    media_start(display_ready);
+    if (!storage_start(display_ready)) ESP_LOGE(kTag, "Storage manager allocation failed");
+    media_start();
 
     const bool watchdog = esp_task_wdt_add(nullptr) == ESP_OK;
     bool provision_requested = false;
+    uint32_t card_generation = 0;
     int64_t diagnostics_at = esp_timer_get_time();
     for (;;) {
         Command cmd{};
@@ -252,8 +257,14 @@ void run(void *parameter)
         if (station_take_time_sync()) mark_time(TimeSource::Network);
         tick();
         state.online = station_online();
-        // Request provisioning once per consent/connectivity/valid-time period.
-        const bool provision = state.prefs.downloads && state.online && state.clock_ok;
+        // Request provisioning once per consent/connectivity/valid-time period
+        // and once per mounted card, including a card swapped while running.
+        const StorageInfo card = storage_info();
+        if (card.generation != card_generation) {
+            card_generation = card.generation;
+            provision_requested = false;
+        }
+        const bool provision = state.prefs.downloads && state.online && state.clock_ok && card.ready;
         if (!provision) provision_requested = false;
         else if (!provision_requested) provision_requested = media_download();
         state.media = media_info();
