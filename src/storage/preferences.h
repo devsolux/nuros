@@ -44,7 +44,7 @@ struct Preferences {
     uint8_t theme = 0;            // Theme: Auto (dark from Maghrib to sunrise), Dark, Light
     // Selected catalog recording: its release asset name, or empty for the
     // chime only. A name this firmware does not list also means the chime.
-    char adhan[kAdhanFileCapacity]{};
+    char adhan[kAdhanFileCapacity] = NUROS_DEFAULT_ADHAN;
 };
 static_assert(std::is_trivially_copyable<Preferences>::value, "stored as a blob");
 

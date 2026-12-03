@@ -43,6 +43,14 @@ TEST_CASE(adhan_catalog_regions_partition_the_recordings)
     CHECK(adhan_recording_at(adhan_recording_count()) == nullptr);
 }
 
+TEST_CASE(adhan_default_is_a_listed_general_adhan)
+{
+    static_assert(sizeof(NUROS_DEFAULT_ADHAN) <= kAdhanFileCapacity, "fits a stored selection");
+    CHECK(adhan_selection_valid(NUROS_DEFAULT_ADHAN, kAdhanFileCapacity));
+    CHECK(adhan_find(NUROS_DEFAULT_ADHAN) != nullptr);     // Removing it from the catalog needs a new default.
+    CHECK(std::strstr(NUROS_DEFAULT_ADHAN, "fajr") == nullptr);  // Plays at all five prayers.
+}
+
 TEST_CASE(adhan_find_resolves_only_listed_names)
 {
     const AdhanRecording *kenya = adhan_find("adhan-kenya.mp3");

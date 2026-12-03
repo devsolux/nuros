@@ -30,6 +30,7 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 
 - Sound is on by default (mute off, volume 50%), so the Adhan plays at prayer times without changing settings first. Settings saved earlier keep their mute choice.
 - **Allow downloads** and **Allow online streaming** are on by default. Wi-Fi stays off until the user turns it on, which is the consent for online media. With a card inserted the selection is downloaded; without one, or until the copy is verified, it is streamed. Settings saved earlier keep their choices.
+- A new device has an Adhan selected: Mishary Rashid Alafasy 1 — Kuwait, a general Adhan for all five prayers. **Chime only** remains in the picker, and settings saved earlier keep their choice.
 - A source that fails after it became audible ends playback. A partly played Adhan is no longer followed by another source or the chime.
 - The home screen shows the SD card icon whenever a card is mounted, on every profile.
 - Preferences schema 2 stores the selected recording. Settings saved by earlier builds are rejected, and the device starts first-run setup again.

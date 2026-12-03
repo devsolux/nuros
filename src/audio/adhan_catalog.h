@@ -22,6 +22,11 @@ constexpr size_t kAdhanUrlCapacity = 192;
 constexpr size_t kAdhanCardPathCapacity = 80;
 constexpr unsigned kAdhanMaxRedirects = 3;
 
+// Selection of a new device: a general (non-Fajr) Adhan, so it suits all five
+// prayers. A macro because it initializes a character array in Preferences.
+// Host tests keep it listed in the catalog. docs/AUDIO.md#defaults-and-consent
+#define NUROS_DEFAULT_ADHAN "mishary-rashid-alafasy-1-kuwait.mp3"
+
 struct AdhanRegion {
     const char *id;     // "arabian-peninsula"
     const char *title;  // English release title, used when no translation exists

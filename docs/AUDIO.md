@@ -9,12 +9,12 @@ Visual notifications work on all profiles. Select the AUDIO profile only for a v
 | Mute | Off | Prayer times are heard without changing settings. |
 | Volume | 50% | |
 | Prayer alerts | All five on | Fajr, Dhuhr, Asr, Maghrib and Isha. |
-| Adhan | Chime only | Choose a recording in the picker. |
+| Adhan | Mishary Rashid Alafasy 1 — Kuwait (1.8 MiB) | A general Adhan, suitable for all five prayers. **Chime only** and the other recordings are in the picker. |
 | Allow downloads | On | Copies the selected recording to an inserted SD card. |
 | Allow online streaming | On | Streams it when no verified copy is on a card. |
 | Wi-Fi | Off | Nothing is downloaded or streamed until you turn Wi-Fi on. |
 
-Turning on Wi-Fi is the consent for online media. Both media switches default to on so that a chosen Adhan works once a connection exists, and either switch turns its part off. Wi-Fi credentials stay in RAM, so after a power loss the device has no connection until you enter them again. A verified copy on the card keeps working then, which makes the card the reliable source. [Security](SECURITY.md)
+Turning on Wi-Fi is the consent for online media. Both media switches default to on so that the selected Adhan works once a connection exists, and either switch turns its part off. A new device therefore plays the chime until Wi-Fi is on. It then streams the default Adhan, or downloads it to an inserted card and plays it offline from then on. Wi-Fi credentials stay in RAM, so after a power loss the device has no connection until you enter them again. A verified copy on the card keeps working then, which makes the card the reliable source. [Security](SECURITY.md)
 
 ## Choosing an Adhan
 
@@ -74,7 +74,7 @@ Without a verified copy, the recording is streamed at prayer time from its relea
 
 ## Scenarios
 
-The tables assume the AUDIO profile and a selected recording. A user `adhan.mp3` or `adhan.wav` on the card always plays first.
+The tables assume the AUDIO profile and a selected recording, which a new device has by default. A user `adhan.mp3` or `adhan.wav` on the card always plays first.
 
 ### At a prayer time
 
@@ -170,6 +170,6 @@ The firmware reads its catalog from `docs/adhan/links.json`:
 
 The generator checks names, sizes, digests, URLs and region tags. Its `--check` mode fails in CI when the generated table is out of date.
 
-Publish changed audio under a new file name. Released firmware keeps the old digest and would reject replaced content as a failed download. Removing a file from the catalog turns a saved selection of it into the chime. New regions show their release title until they receive a translation.
+Publish changed audio under a new file name. Released firmware keeps the old digest and would reject replaced content as a failed download. Removing a file from the catalog turns a saved selection of it into the chime. The default recording (`NUROS_DEFAULT_ADHAN` in the catalog header) must stay listed and must not be a Fajr Adhan; the host tests check both. New regions show their release title until they receive a translation.
 
 NurOS bundles no recording. The catalog records each file's title, size and digest, but not its creator, permission or license. Whoever publishes a release is responsible for the right to distribute its recordings. [Notices](../NOTICE.md)
