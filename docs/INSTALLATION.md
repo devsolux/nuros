@@ -7,7 +7,7 @@ These procedures have not yet been validated on physical hardware. Flash only an
 1. Install Git, VS Code and the PlatformIO IDE extension. Open the nuros folder containing platformio.ini. The first dependency resolution needs network access. The PlatformIO terminal provides the pio command. [VS Code](https://code.visualstudio.com/download) · [PlatformIO IDE for VS Code](https://docs.platformio.org/en/latest/integration/ide/vscode.html) · [Git](https://git-scm.com/downloads)
 2. Use a USB data cable. The reference board uses a CH340C USB-to-UART bridge. If it does not enumerate, check the cable, OS serial permissions and the driver for the identified bridge. [WCH driver downloads](https://www.wch-ic.com/downloads/category/30.html)
 3. In the PlatformIO terminal run `pio device list`. Compare the port list before and after connecting the board. Examples include COM5, /dev/ttyUSB0 or /dev/cu.wchusbserial*. Close other serial monitors before upload.
-4. Choose **Project Tasks → nuros-unknown** by default. Choose **nuros-relay** or **nuros-audio** only after documenting the variant. A board product name alone cannot identify its amplifier or relay routing.
+4. Choose **Project Tasks → nuros-unknown** by default. Choose **nuros-relay** or **nuros-audio** only after documenting the variant. A board product name alone cannot identify its amplifier or relay routing. A relay board becomes an audio board by moving three 0 Ω links; do this before uploading nuros-audio. [Converting a relay board](HARDWARE.md#converting-a-relay-board-to-audio)
 
 ## Back up the identified unit
 
