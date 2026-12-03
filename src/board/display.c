@@ -33,9 +33,11 @@ static esp_err_t start_rgb(void)
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_3wire_spi(&bus, &io), tag, "panel bus");
     esp_lcd_rgb_panel_config_t rgb = {
         .clk_src = LCD_CLK_SRC_DEFAULT,
-        .timings = {.pclk_hz = 26000000, .h_res = 480, .v_res = 480,
-                    .hsync_pulse_width = 10, .hsync_back_porch = 10, .hsync_front_porch = 20,
-                    .vsync_pulse_width = 10, .vsync_back_porch = 10, .vsync_front_porch = 10},
+        // Manufacturer-verified timing for the HSD040BPN1 panel (vendor demo):
+        // 16 MHz gives ~56 Hz and keeps PSRAM bandwidth low while Wi-Fi runs.
+        .timings = {.pclk_hz = 16000000, .h_res = 480, .v_res = 480,
+                    .hsync_pulse_width = 8, .hsync_back_porch = 50, .hsync_front_porch = 10,
+                    .vsync_pulse_width = 8, .vsync_back_porch = 20, .vsync_front_porch = 10},
         .data_width = 16, .in_color_format = LCD_COLOR_FMT_RGB565,
         .out_color_format = LCD_COLOR_FMT_RGB565, .num_fbs = 1,
         .bounce_buffer_size_px = 480 * 10, .dma_burst_size = 64,
@@ -53,6 +55,22 @@ static esp_err_t start_rgb(void)
     return esp_lcd_panel_init(panel);
 }
 
+static esp_err_t start_touch_at(i2c_master_bus_handle_t bus, uint8_t address)
+{
+    esp_lcd_panel_io_i2c_config_t io_config = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
+    io_config.dev_addr = address;
+    io_config.scl_speed_hz = 400000;
+    io_config.transaction_timeout_ms = 25;
+    esp_lcd_panel_io_handle_t io;
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(bus, &io_config, &io), tag, "touch IO");
+    esp_lcd_touch_io_gt911_config_t gt911 = {.dev_addr = address};
+    esp_lcd_touch_config_t config = {.x_max = 480, .y_max = 480, .rst_gpio_num = GPIO_NUM_NC,
+        .int_gpio_num = GPIO_NUM_NC, .driver_data = &gt911};
+    esp_err_t err = esp_lcd_touch_new_i2c_gt911(io, &config, &touch);
+    if (err != ESP_OK) esp_lcd_panel_io_del(io);
+    return err;
+}
+
 static esp_err_t start_touch(void)
 {
     i2c_master_bus_config_t config = {.i2c_port = I2C_NUM_0, .sda_io_num = NUROS_TOUCH_SDA,
@@ -60,15 +78,10 @@ static esp_err_t start_touch(void)
         .flags.enable_internal_pullup = 1};
     i2c_master_bus_handle_t bus;
     ESP_RETURN_ON_ERROR(i2c_new_master_bus(&config, &bus), tag, "touch bus");
-    esp_lcd_panel_io_i2c_config_t io_config = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
-    io_config.scl_speed_hz = 400000;
-    io_config.transaction_timeout_ms = 25;
-    esp_lcd_panel_io_handle_t io;
-    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(bus, &io_config, &io), tag, "touch IO");
-    esp_lcd_touch_io_gt911_config_t address = {.dev_addr = io_config.dev_addr};
-    esp_lcd_touch_config_t gt = {.x_max = 480, .y_max = 480, .rst_gpio_num = GPIO_NUM_NC,
-        .int_gpio_num = GPIO_NUM_NC, .driver_data = &address};
-    return esp_lcd_touch_new_i2c_gt911(io, &gt, &touch);
+    // Without reset and interrupt lines the GT911 address depends on the INT
+    // level at power-up; try the primary address, then the alternate one.
+    if (start_touch_at(bus, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS) == ESP_OK) return ESP_OK;
+    return start_touch_at(bus, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP);
 }
 
 static void read_touch(lv_indev_t *input, lv_indev_data_t *data)
