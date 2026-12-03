@@ -2,6 +2,7 @@
 #include "app/controller.h"
 #include "board/display.h"
 #include "board/pins.h"
+#include "board/spi_bus.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -21,6 +22,10 @@ constexpr uint32_t kMaximumDelayMs = 25;
 extern "C" void app_main()
 {
     ESP_LOGI(kTag, "NurOS %s, profile %s", esp_app_get_description()->version, NUROS_PROFILE_NAME);
+    // The shared bus mutex must exist before the panel sends its commands.
+    // Without it the display start fails closed and SD access stays disabled.
+    const esp_err_t bus = board_spi_bus_init();
+    if (bus != ESP_OK) ESP_LOGE(kTag, "Bus mutex unavailable: %s", esp_err_to_name(bus));
     const esp_err_t display = board_display_start();
     if (display != ESP_OK) ESP_LOGE(kTag, "Display unavailable: %s", esp_err_to_name(display));
     // Prayer scheduling runs even without a display; SD stays off in that case.

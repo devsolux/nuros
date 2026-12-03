@@ -1,6 +1,6 @@
 idf_component_register(
     SRCS main.cpp
-         board/display.c
+         board/display.c board/spi_bus.c
          prayer/prayer_settings.cpp prayer/prayer_calculator.cpp prayer/prayer_time.cpp
          app/clock.cpp app/schedule.cpp app/controller.cpp
          storage/preferences.cpp

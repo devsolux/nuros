@@ -10,3 +10,46 @@ config NUROS_ADHAN_SHA256
     string "Publisher-verified lowercase SHA-256 digest (64 hex digits)"
     default ""
 endmenu
+
+menu "NurOS microSD"
+config NUROS_SD_CD_GPIO
+    int "Card-detect GPIO (-1: socket has no card-detect switch)"
+    range -1 48
+    default -1
+    help
+        GPIO wired to the socket's mechanical card-detect switch. The reference
+        Guition 4848S040 has none; without it, insertion is recognized on
+        Settings -> Rescan card and removal by a periodic status probe. The
+        GPIO must be released in src/board/pins.h before it can be selected.
+config NUROS_SD_CD_ACTIVE_LOW
+    bool "Card-detect line reads low while a card is inserted"
+    depends on NUROS_SD_CD_GPIO >= 0
+    default y
+    help
+        Selects the internal pull resistor: pull-up for a switch to ground,
+        pull-down for a switch to 3.3 V.
+config NUROS_SD_POWER_GPIO
+    int "microSD supply switch GPIO (-1: supply is not switchable)"
+    range -1 48
+    default -1
+    help
+        Optional load switch that lets the storage manager power-cycle the
+        card after a removal or a failed initialization.
+config NUROS_SD_POWER_ACTIVE_HIGH
+    bool "Supply switch is on when the GPIO is high"
+    depends on NUROS_SD_POWER_GPIO >= 0
+    default y
+config NUROS_SD_DEBOUNCE_MS
+    int "Card-detect debounce interval (ms)"
+    range 50 100
+    default 75
+config NUROS_SD_PROBE_INTERVAL_MS
+    int "Removal probe interval without card detect (ms, 0 disables)"
+    range 0 60000
+    default 2000
+    help
+        Without a card-detect line, the storage manager sends one SD status
+        command (CMD13) at this interval while a volume is mounted, so that a
+        removed card is unmounted. A failed file operation triggers a probe
+        immediately.
+endmenu

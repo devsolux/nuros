@@ -1,5 +1,6 @@
 #include "display.h"
 #include "pins.h"
+#include "spi_bus.h"
 #include "driver/i2c_master.h"
 #include "driver/ledc.h"
 #include "esp_check.h"
@@ -116,7 +117,14 @@ esp_err_t board_display_start(void)
         .channel = LEDC_CHANNEL_0, .timer_sel = LEDC_TIMER_0};
     ESP_RETURN_ON_ERROR(ledc_timer_config(&timer), tag, "PWM");
     ESP_RETURN_ON_ERROR(ledc_channel_config(&light), tag, "backlight");
-    ESP_RETURN_ON_ERROR(start_rgb(), tag, "display");
+    // The panel command interface bit-bangs the shared SCK and MOSI lines. The
+    // ST7701 driver deletes it before returning (enable_io_multiplex), so the
+    // lines pass to the SPI host only after a successful start.
+    ESP_RETURN_ON_FALSE(board_spi_bus_take(portMAX_DELAY), ESP_ERR_INVALID_STATE, tag, "bus mutex");
+    const esp_err_t rgb = start_rgb();
+    if (rgb == ESP_OK) board_spi_bus_handoff();
+    board_spi_bus_give();
+    ESP_RETURN_ON_ERROR(rgb, tag, "display");
     lv_init();
     lv_tick_set_cb(milliseconds);
     lv_display_t *display = lv_display_create(480, 480);

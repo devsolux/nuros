@@ -5,6 +5,7 @@
 // time; UNKNOWN is the default and leaves GPIO 1, 2 and 40 unconfigured.
 
 #include "driver/gpio.h"
+#include "sdkconfig.h"
 
 #if defined(NUROS_BOARD_AUDIO) && defined(NUROS_BOARD_RELAY)
 #error "Select exactly one Guition capability profile"
@@ -24,9 +25,39 @@
 #define NUROS_SPI_SCK GPIO_NUM_48
 #define NUROS_SPI_MOSI GPIO_NUM_47
 
-// microSD (SDSPI, no card-detect line)
+// microSD (SDSPI)
 #define NUROS_SD_CS GPIO_NUM_42
 #define NUROS_SD_MISO GPIO_NUM_41
+
+// Optional microSD card-detect switch and supply switch (menuconfig: NurOS
+// microSD). The reference socket has neither. Every GPIO of this module is
+// already owned in this file, by the flash and PSRAM (26-37) or by the console
+// (43, 44); GPIO 22-25 do not exist on the ESP32-S3. A board revision that
+// routes either signal to a GPIO must list it as spare here, for example
+// ((n) == 43) after moving the console, and remove its previous owner.
+#define NUROS_GPIO_SPARE(n) 0
+#if defined(CONFIG_NUROS_SD_CD_GPIO) && CONFIG_NUROS_SD_CD_GPIO >= 0
+#if !NUROS_GPIO_SPARE(CONFIG_NUROS_SD_CD_GPIO)
+#error "NUROS_SD_CD_GPIO is not a spare line; release it in src/board/pins.h first"
+#endif
+#define NUROS_SD_CD ((gpio_num_t)CONFIG_NUROS_SD_CD_GPIO)
+#ifdef CONFIG_NUROS_SD_CD_ACTIVE_LOW
+#define NUROS_SD_CD_PRESENT_LEVEL 0  // Switch closes to ground; internal pull-up
+#else
+#define NUROS_SD_CD_PRESENT_LEVEL 1  // Switch closes to 3.3 V; internal pull-down
+#endif
+#endif
+#if defined(CONFIG_NUROS_SD_POWER_GPIO) && CONFIG_NUROS_SD_POWER_GPIO >= 0
+#if !NUROS_GPIO_SPARE(CONFIG_NUROS_SD_POWER_GPIO) || CONFIG_NUROS_SD_POWER_GPIO == CONFIG_NUROS_SD_CD_GPIO
+#error "NUROS_SD_POWER_GPIO is not a spare line or equals the card-detect line"
+#endif
+#define NUROS_SD_POWER ((gpio_num_t)CONFIG_NUROS_SD_POWER_GPIO)
+#ifdef CONFIG_NUROS_SD_POWER_ACTIVE_HIGH
+#define NUROS_SD_POWER_ON_LEVEL 1
+#else
+#define NUROS_SD_POWER_ON_LEVEL 0
+#endif
+#endif
 
 // Backlight PWM, active high
 #define NUROS_BACKLIGHT GPIO_NUM_38
