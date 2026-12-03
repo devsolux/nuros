@@ -1,0 +1,54 @@
+#pragma once
+
+// Persistent user configuration. One owner (the controller task) reads and
+// writes NVS; other components receive validated copies.
+
+#include <cstdint>
+#include <type_traits>
+#include "app/clock.h"
+#include "app/locale.h"
+#include "app/schedule.h"
+#include "esp_err.h"
+#include "prayer_settings.h"
+
+namespace nuros {
+
+constexpr uint32_t kPreferencesSchema = 1;
+constexpr uint8_t kMinimumBrightness = 10;
+constexpr uint8_t kMaximumIdleMinutes = 60;
+
+// Stored as a single NVS blob. A different schema or size is rejected and the
+// device returns to first-run setup; there is no migration of older layouts.
+struct Preferences {
+    uint32_t schema = kPreferencesSchema;
+    PrayerSettings prayer{};
+    uint8_t configured = 0;       // First-run setup completed
+    uint8_t locale = 0;           // Index into the locale table, 0 = English
+    uint8_t zone = 0;             // Catalog index or custom_zone
+    uint8_t twelve_hour = 0;      // 0 = 24-hour clock (default)
+    char zone_rule[kZoneRuleCapacity]{};  // Custom POSIX rule when zone == custom_zone
+    uint8_t qiyam = 1;
+    uint8_t brightness = 75;      // Percent
+    uint8_t idle_minutes = 3;     // 0 = never dim
+    uint8_t wifi = 0;             // User consent for station mode and SNTP
+    uint8_t volume = 50;          // Percent
+    uint8_t muted = 1;
+    uint8_t alerts = kAllAlerts;  // Bit per obligatory prayer
+    uint8_t streaming = 0;        // Consent for online playback
+    uint8_t downloads = 0;        // Consent for SD provisioning
+};
+static_assert(std::is_trivially_copyable<Preferences>::value, "stored as a blob");
+
+bool preferences_valid(const Preferences &p);
+
+// Initializes the NVS partition. Failures are reported, never auto-erased.
+esp_err_t storage_init();
+esp_err_t load_preferences(Preferences &p);
+esp_err_t save_preferences(const Preferences &p);
+// Deliberate factory reset. Erases the NurOS namespace; when the partition
+// itself could not be initialized, erases and reinitializes the partition.
+esp_err_t erase_preferences();
+esp_err_t load_alert_mark(uint32_t &key);
+esp_err_t save_alert_mark(uint32_t key);
+
+}  // namespace nuros
