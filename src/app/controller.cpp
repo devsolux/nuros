@@ -1,0 +1,271 @@
+#include "controller.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <sys/time.h>
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_task_wdt.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "mbedtls/platform_util.h"
+#include "schedule.h"
+
+namespace nuros {
+namespace {
+
+constexpr char kTag[] = "controller";
+constexpr TickType_t kPollTicks = pdMS_TO_TICKS(250);
+constexpr int64_t kJumpToleranceSeconds = 2;
+constexpr int64_t kDiagnosticsIntervalUs = 3600LL * 1000000;
+constexpr uint32_t kControllerStack = 8192;
+constexpr uint32_t kRetainedMagic = 0x4E555254;  // "NURT"
+
+// Survives software, panic and watchdog resets but not power loss.
+RTC_NOINIT_ATTR uint32_t retained_magic;
+
+QueueHandle_t commands, snapshots;
+TaskHandle_t ui_task;
+Snapshot state;
+Agenda agenda;
+uint32_t last_alert;
+bool ledger_ok;
+int64_t visual_until;
+
+void mark_time(TimeSource source)
+{
+    state.time_source = source;
+    retained_magic = kRetainedMagic;
+}
+
+bool plausible(time_t now)
+{
+    tm utc{};
+    return gmtime_r(&now, &utc) && prayer_date_valid(civil_date(utc));
+}
+
+void restore_time_source()
+{
+    const esp_reset_reason_t reason = esp_reset_reason();
+    const bool power_lost = reason == ESP_RST_POWERON || reason == ESP_RST_BROWNOUT ||
+                            reason == ESP_RST_UNKNOWN;
+    if (!power_lost && retained_magic == kRetainedMagic && plausible(time(nullptr))) {
+        state.time_source = TimeSource::Retained;
+    } else {
+        retained_magic = 0;
+        state.time_source = TimeSource::None;
+    }
+    ESP_LOGI(kTag, "Reset reason %d, time %s", int(reason),
+             state.time_source == TimeSource::Retained ? "retained" : "unknown");
+}
+
+Result apply(Command &cmd)
+{
+    if (!preferences_valid(cmd.prefs) || !activate_zone(cmd.prefs.zone, cmd.prefs.zone_rule)) {
+        activate_zone(state.prefs.zone, state.prefs.zone_rule);
+        return Result::Invalid;
+    }
+    time_t instant{};
+    if (cmd.manual && !manual_instant(cmd.manual_date, cmd.hour, cmd.minute, instant)) {
+        activate_zone(state.prefs.zone, state.prefs.zone_rule);
+        return Result::Clock;
+    }
+    if (save_preferences(cmd.prefs) != ESP_OK) {
+        activate_zone(state.prefs.zone, state.prefs.zone_rule);
+        state.storage_error = true;
+        return Result::Storage;
+    }
+    state.storage_error = !ledger_ok;
+    state.prefs = cmd.prefs;
+    agenda = {};
+    media_configure(state.prefs);
+    if (cmd.manual) {
+        timeval value{instant, 0};
+        if (settimeofday(&value, nullptr) != 0) return Result::Clock;
+        mark_time(TimeSource::Manual);
+    }
+    if (station_apply(state.prefs.wifi, cmd.credentials) != ESP_OK) return Result::Wifi;
+    return Result::Ok;
+}
+
+void dispatch(Command &cmd)
+{
+    state.result = Result::Ok;
+    switch (cmd.request) {
+    case Request::Save: state.result = apply(cmd); break;
+    case Request::Reset:
+        media_stop();
+        if (erase_preferences() == ESP_OK) {
+            ESP_LOGW(kTag, "Factory reset; restarting");
+            esp_restart();
+        }
+        state.result = Result::Storage;
+        break;
+    case Request::Rescan: media_rescan(); break;
+    case Request::Download: media_download(); break;
+    case Request::Stop: media_stop(); break;
+    }
+    ++state.completed;
+}
+
+// Delivers at most one alert per (date, prayer). The ledger is committed before
+// playback so that a restart or backward clock change cannot repeat it.
+void dispatch_alert(time_t now)
+{
+    const DueAlert due = due_alert(agenda, now, state.prefs.alerts);
+    if (due.slot < 0) return;
+    if (ledger_ok && due.key > last_alert) {
+        if (save_alert_mark(due.key) != ESP_OK) {
+            // Fail closed: without a durable ledger, stop scheduled delivery.
+            ledger_ok = false;
+            state.storage_error = true;
+            ESP_LOGE(kTag, "Alert ledger write failed; scheduled alerts suspended");
+            return;
+        }
+        last_alert = due.key;
+        visual_until = esp_timer_get_time() + (kAlertWindowSeconds - due.age) * 1000000LL;
+        media_alert();
+    }
+    if (due.key == last_alert && esp_timer_get_time() < visual_until) state.alert = due.slot;
+}
+
+void tick()
+{
+    static time_t previous;
+    static int64_t previous_us;
+    const time_t now = time(nullptr);
+    const int64_t now_us = esp_timer_get_time();
+    // A discontinuous wall-clock change (manual entry or an SNTP step) cancels
+    // playback and visual alerts. DST transitions are not jumps: time() is UTC.
+    if (previous_us && llabs(int64_t(now - previous) - (now_us - previous_us) / 1000000) > kJumpToleranceSeconds) {
+        media_stop();
+        visual_until = 0;
+    }
+    previous = now;
+    previous_us = now_us;
+
+    tm local{};
+    state.clock_ok = state.time_source != TimeSource::None && plausible(now) &&
+                     localtime_r(&now, &local) && prayer_date_valid(civil_date(local));
+    state.schedule_ok = false;
+    state.alert = -1;
+    state.next_slot = -1;
+    state.window = -1;
+    state.qiyam_active = false;
+    if (!state.clock_ok) {
+        agenda = {};
+        state.date = {};
+        return;
+    }
+    state.date = civil_date(local);
+    state.minute = local.tm_hour * 60 + local.tm_min;
+    if (!state.prefs.configured) return;
+    if (!prayer_date_equal(agenda.today.date, state.date)) agenda.calculate(state.prefs.prayer, state.date);
+    if (!agenda.today.available) return;
+
+    state.schedule_ok = true;
+    state.hijri = agenda.today.hijri;
+    const Boundary next = next_prayer(agenda, now);
+    state.next_slot = next.slot;
+    state.remaining = next.slot >= 0 ? int64_t(next.at - now) : 0;
+    state.window = current_window(agenda, now);
+    constexpr int isha = static_cast<int>(PrayerTimeSlot::Isha);
+    constexpr int qiyam = static_cast<int>(PrayerTimeSlot::Qiyam);
+    state.qiyam_active = state.window == isha &&
+        (now >= agenda.today.at[qiyam] ||
+         (agenda.yesterday.available && now < agenda.today.at[0] && now >= agenda.yesterday.at[qiyam]));
+    for (unsigned i = 0; i < kPrayerTimeSlotCount; ++i) {
+        tm value{};
+        localtime_r(&agenda.today.at[i], &value);
+        state.times[i] = uint16_t(value.tm_hour * 60 + value.tm_min);
+    }
+    dispatch_alert(now);
+}
+
+void log_diagnostics()
+{
+    ESP_LOGI(kTag, "Heap internal free %u min %u largest DMA %u; PSRAM free %u min %u",
+             unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+             unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)),
+             unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+             unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM)));
+    // ESP-IDF reports stack high-water marks in bytes.
+    ESP_LOGI(kTag, "Stack headroom controller %u, ui %u, media %u bytes",
+             unsigned(uxTaskGetStackHighWaterMark(nullptr)),
+             ui_task ? unsigned(uxTaskGetStackHighWaterMark(ui_task)) : 0u,
+             media_stack_headroom());
+}
+
+void run(void *parameter)
+{
+    const bool display_ready = parameter != nullptr;
+    restore_time_source();
+    const esp_err_t storage = storage_init();
+    if (storage == ESP_OK) {
+        esp_err_t err = load_preferences(state.prefs);
+        state.storage_error = err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND;
+        if (err != ESP_OK) state.prefs = Preferences{};
+        err = load_alert_mark(last_alert);
+        ledger_ok = err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND;
+        if (err != ESP_OK) last_alert = 0;
+        state.storage_error |= !ledger_ok;
+    } else {
+        ESP_LOGE(kTag, "NVS unavailable: %s", esp_err_to_name(storage));
+        state.storage_error = true;
+    }
+    activate_zone(state.prefs.zone, state.prefs.zone_rule);
+    media_configure(state.prefs);
+    // Publish before SD access so that first-run controls appear immediately.
+    xQueueOverwrite(snapshots, &state);
+    media_start(display_ready);
+
+    const bool watchdog = esp_task_wdt_add(nullptr) == ESP_OK;
+    bool provision_requested = false;
+    int64_t diagnostics_at = esp_timer_get_time();
+    for (;;) {
+        Command cmd{};
+        if (xQueueReceive(commands, &cmd, kPollTicks) == pdTRUE) {
+            dispatch(cmd);
+            mbedtls_platform_zeroize(&cmd.credentials, sizeof(cmd.credentials));
+        }
+        station_poll();
+        if (station_take_time_sync()) mark_time(TimeSource::Network);
+        tick();
+        state.online = station_online();
+        // Request provisioning once per consent/connectivity/valid-time period.
+        const bool provision = state.prefs.downloads && state.online && state.clock_ok;
+        if (!provision) provision_requested = false;
+        else if (!provision_requested) provision_requested = media_download();
+        state.media = media_info();
+        xQueueOverwrite(snapshots, &state);
+        if (esp_timer_get_time() >= diagnostics_at) {
+            log_diagnostics();
+            diagnostics_at = esp_timer_get_time() + kDiagnosticsIntervalUs;
+        }
+        if (watchdog) esp_task_wdt_reset();
+    }
+}
+
+}  // namespace
+
+bool controller_start(bool display_ready)
+{
+    ui_task = xTaskGetCurrentTaskHandle();
+    commands = xQueueCreate(1, sizeof(Command));
+    snapshots = xQueueCreate(1, sizeof(Snapshot));
+    // The parameter only signals display readiness; it is never dereferenced.
+    void *parameter = display_ready ? static_cast<void *>(&state) : nullptr;
+    return commands && snapshots &&
+           xTaskCreate(run, "controller", kControllerStack, parameter, 4, nullptr) == pdPASS;
+}
+
+bool controller_send(const Command &command) { return xQueueSend(commands, &command, 0) == pdTRUE; }
+
+bool controller_read(Snapshot &snapshot) { return xQueuePeek(snapshots, &snapshot, 0) == pdTRUE; }
+
+}  // namespace nuros

@@ -1,0 +1,56 @@
+#pragma once
+
+// The controller task is the single owner of preferences, the clock authority,
+// the prayer schedule and alert dispatch. The UI communicates with it through a
+// one-slot command queue and reads the latest state snapshot.
+
+#include <cstdint>
+#include "audio/media.h"
+#include "network/station.h"
+#include "preferences.h"
+#include "prayer_time.h"
+
+namespace nuros {
+
+enum class Request : uint8_t { Save, Reset, Rescan, Download, Stop };
+
+struct Command {
+    Request request = Request::Save;
+    Preferences prefs{};
+    Credentials credentials{};
+    PrayerDate manual_date{};
+    int hour{}, minute{};
+    bool manual{};
+};
+
+enum class Result : uint8_t { Ok, Invalid, Clock, Storage, Wifi };
+
+// Where the current wall-clock time came from. Only a reliable source makes
+// the clock valid; a stored timestamp is never used to restore time.
+enum class TimeSource : uint8_t {
+    None,      // Cold start without a battery-backed RTC: time unknown
+    Manual,    // Entered by the user
+    Network,   // SNTP synchronization
+    Retained,  // Set earlier in this power session and kept across a warm reset
+};
+
+struct Snapshot {
+    Preferences prefs{};
+    PrayerDate date{}, hijri{};
+    int minute{};                  // Local minute of day
+    int next_slot = -1, window = -1, alert = -1;
+    int64_t remaining{};           // Seconds until next_slot
+    uint16_t times[kPrayerTimeSlotCount]{};  // Local minute of day per slot
+    TimeSource time_source = TimeSource::None;
+    bool clock_ok{}, schedule_ok{}, online{}, qiyam_active{}, storage_error{};
+    MediaInfo media{};
+    unsigned completed{};          // Incremented after every command
+    Result result = Result::Ok;
+};
+
+// display_ready gates SD access, because the SD bus is shared with the panel.
+bool controller_start(bool display_ready);
+bool controller_send(const Command &command);
+bool controller_read(Snapshot &snapshot);
+
+}  // namespace nuros
