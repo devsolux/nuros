@@ -226,10 +226,14 @@ int render_audio(const std::string &out)
         {"audio-alerts-chime", 0, Theme::Dark, "", MediaState::NoCard, false, true},
         {"audio-alerts-ar", 7, Theme::Dark, "adhan-fajr-al-haram-al-maki.mp3", MediaState::Ready, true, true},
         {"audio-alerts-no-wifi", 0, Theme::Dark, "adhan-fajr-al-haram-al-maki.mp3", MediaState::NoCard, false, false},
+        {"audio-alerts-fajr-same", 0, Theme::Light, "mishary-rashid-alafasy-1-kuwait.mp3", MediaState::Ready, true,
+         true},
     };
     for (const auto &s : scenarios) {
         base_snapshot(s.locale, s.theme, false);
         std::snprintf(fake.prefs.adhan, sizeof(fake.prefs.adhan), "%s", s.file);
+        // The default Fajr recording, or the Adhan at Fajr too.
+        if (std::strstr(s.name, "fajr-same")) fake.prefs.fajr_adhan[0] = 0;
         fake.prefs.muted = 0;
         fake.prefs.downloads = 1;
         fake.prefs.streaming = 1;
@@ -238,7 +242,7 @@ int render_audio(const std::string &out)
         fake.storage.ready = s.state != MediaState::NoCard;
         fake.storage.state = fake.storage.ready ? SdState::Ready : SdState::NoCard;
         fake.media.state = s.state;
-        fake.media.stored = s.stored;
+        fake.media.stored = fake.media.fajr_stored = s.stored;
         fake.media.percent = 42;
         if (!fake.storage.ready) fake.media.total = fake.media.free = 0;
         run(2);
@@ -343,6 +347,27 @@ int main(int argc, char **argv)
         std::snprintf(fake.prefs.adhan, sizeof(fake.prefs.adhan), "%s", p.file);
         run(2);
         editor(ui::Page::Alerts);
+        ui::show(ui::Page::Adhan);
+        capture(out, p.name);
+    }
+    // Fajr picker: the Fajr group with the default choice, a region, Arabic.
+    const struct {
+        const char *name;
+        uint8_t locale;
+        Theme theme;
+        const char *file;
+    } fajr_pickers[] = {
+        {"page-adhan-fajr", 0, Theme::Dark, NUROS_DEFAULT_FAJR_ADHAN},
+        {"page-adhan-fajr-same", 0, Theme::Light, ""},
+        {"page-adhan-fajr-region", 0, Theme::Dark, "mishary-rashid-alafasy-2-kuwait.mp3"},
+        {"page-adhan-fajr-ar", 7, Theme::Dark, NUROS_DEFAULT_FAJR_ADHAN},
+    };
+    for (const auto &p : fajr_pickers) {
+        base_snapshot(p.locale, p.theme, false);
+        std::snprintf(fake.prefs.fajr_adhan, sizeof(fake.prefs.fajr_adhan), "%s", p.file);
+        run(2);
+        editor(ui::Page::Alerts);
+        ui::settings_select_picker(true);
         ui::show(ui::Page::Adhan);
         capture(out, p.name);
     }
