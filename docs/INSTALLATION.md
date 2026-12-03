@@ -1,0 +1,48 @@
+# Installation and recovery
+
+These procedures have not yet been validated on physical hardware. Flash only an identified board whose original firmware you have backed up. Keep the device isolated from mains loads and identify its memory and capability variant before uploading. [Hardware](HARDWARE.md)
+
+## Workstation
+
+1. Install Git, VS Code and the PlatformIO IDE extension. Open the nuros folder containing platformio.ini. The first dependency resolution needs network access. The PlatformIO terminal provides the pio command. [VS Code](https://code.visualstudio.com/download) · [PlatformIO IDE for VS Code](https://docs.platformio.org/en/latest/integration/ide/vscode.html) · [Git](https://git-scm.com/downloads)
+2. Use a USB data cable. The reference board uses a CH340C USB-to-UART bridge. If it does not enumerate, check the cable, OS serial permissions and the driver for the identified bridge. [WCH driver downloads](https://www.wch-ic.com/downloads/category/30.html)
+3. In the PlatformIO terminal run `pio device list`. Compare the port list before and after connecting the board. Examples include COM5, /dev/ttyUSB0 or /dev/cu.wchusbserial*. Close other serial monitors before upload.
+4. Choose **Project Tasks → nuros-unknown** by default. Choose **nuros-relay** or **nuros-audio** only after documenting the variant. A board product name alone cannot identify its amplifier or relay routing.
+
+## Back up the identified unit
+
+Before any firmware write, back up the board and confirm that it can be recovered. Record its PCB markings, bridge, chip, flash size, security state and original boot behavior. Use the PlatformIO-packaged esptool 5 CLI or an equivalent matching installation. Replace PORT with the actual USB bridge port. The following example reads full flash to a new private file on the workstation.
+
+```sh
+esptool --chip esp32s3 --port PORT read-flash 0 ALL original-board.bin
+```
+
+Record the file size and SHA-256, store a protected second copy, and establish that the specific unit permits recovery. A backup may contain credentials. Secure boot, encryption or restricted ROM download can prevent usable backups or restoration. Stop in that case. For recovery on the **same identified, recoverable, unencrypted unit**, with separate authorization to overwrite its contents, restore the original full image at offset zero. For protected units use their manufacturer's recovery process. [Espressif read/write commands](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html)
+
+```sh
+esptool --chip esp32s3 --port PORT write-flash 0x0 original-board.bin
+```
+
+## Build, upload and monitor
+
+In VS Code, select **Project Tasks → the chosen environment → General → Build**. Inspect the resolved SDK, targeted ESP32-S3, memory settings and partition table. After the backup and hardware checks, select **Upload** and then **Monitor** for that environment. Equivalent CLI commands for the default profile follow. Substitute nuros-relay or nuros-audio consistently when applicable.
+
+```sh
+pio run -e nuros-unknown
+pio run -e nuros-unknown -t upload --upload-port PORT
+pio device monitor --port PORT --baud 115200
+```
+
+PlatformIO writes firmware.bin, partitions.bin and bootloader.bin under .pio/build/ENVIRONMENT/. The upload task selects the corresponding offsets. A standalone firmware.bin is an application image. The partition plan assumes 16 MiB flash and includes a 64 KiB core-dump partition. [Partition layout](ARCHITECTURE.md#partition-layout)
+
+If auto-reset fails on a documented CH340C revision, close the monitor and use the board's marked BOOT/RESET sequence for ROM download mode. Identify the buttons from the revision's documentation first. If flash size or PSRAM initialization disagrees with the build, stop and review the board profile. A blank panel or absent touch requires checking the board revision and panel/touch initialization log. Avoid exploratory shared-pin changes.
+
+## First use
+
+1. Choose the UI language and open **Location and time**. Enter decimal latitude and longitude, including signs, and choose a geographic timezone. **Suggest zone** preselects a catalog zone only when the coordinates lie within 100 km of its reference city; confirm it before saving. Explicit selection works offline. For an unlisted region, choose Custom POSIX rule and enter its applicable rule.
+2. For offline time, enable **Set clock manually** and enter a valid local date and time. Ambiguous or nonexistent local minutes are rejected. Alternatively enable Wi-Fi, enter the network credentials and let SNTP synchronize. The page shows whether the clock was set manually, synchronized or kept after a restart. After a power loss, set the time again or re-enter Wi-Fi credentials; credentials are not stored.
+3. Review prayer method, Asr, corrections, high-latitude rule, Qiyam and per-prayer alerts. **Display** controls 12-hour format, brightness and dimming. Back retains edits within the draft. Save on the settings menu commits the draft. Discard restores the previous settings.
+4. For audio hardware, prepare an existing FAT card and your permitted recording on a workstation. Back up files before any workstation formatting. The firmware accepts readable local files on a full or read-only card and never formats media. Use Rescan after replacing the card. [Audio preparation](AUDIO.md)
+5. **Settings → Factory reset** opens a second confirmation screen. Confirming removes NurOS preferences and alert history and restarts setup. If the settings partition itself could not be initialized, the reset erases and reinitializes the whole NVS partition (this also clears PHY calibration, which is recreated). Files on SD remain untouched.
+
+A missing schedule with a valid clock can indicate polar conditions, incompatible offsets or an unsuitable timezone for the coordinates. Check feedback in Settings. After the five station connection attempts are exhausted, re-enter credentials and save to retry. For a clock gap or fold, enter an unambiguous minute or synchronize through Wi-Fi. For other failures record the firmware version, profile and non-sensitive UART log lines, and, if the device restarted after a panic, decode the stored core dump with Espressif's esp-coredump tool, for example `esp-coredump --chip esp32s3 --port PORT info_corefile .pio/build/ENVIRONMENT/firmware.elf`. [Core dump guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-guides/core_dump.html)

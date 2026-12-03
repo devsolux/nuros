@@ -1,0 +1,70 @@
+# Architecture
+
+NurOS is a single ESP-IDF application running on the SDK's FreeRTOS kernel. The prayer schedule is its first registered UI module. Each responsibility has exactly one owner.
+
+| Owner | Source | Inputs | Responsibility |
+| --- | --- | --- | --- |
+| Board display | `src/board` | Compile-time pins, Espressif drivers | Initialize backlight PWM, ST7701S RGB panel, GT911 touch and LVGL; copy RGB565 regions into the framebuffer. |
+| Main/UI task | `src/main.cpp`, `src/ui` | Latest snapshot, LVGL events | Sole LVGL caller. Shell, navigation, settings draft, keyboard, visual alerts, brightness and idle dimming. |
+| Controller task | `src/app/controller.cpp` | One-slot command queue, system clock, NVS | Validate and persist settings, own clock validity, compute the schedule, dispatch alerts, publish snapshots. |
+| Prayer engine | `src/prayer` | Coordinates, method, date, UTC offset | Deterministic astronomical calculation. No SDK dependencies. |
+| Clock and schedule | `src/app/clock.*`, `src/app/schedule.*` | POSIX TZ rule, UTC instants | Zone catalog, manual-time conversion, three-day UTC agenda, windows, alert eligibility. No SDK dependencies. |
+| Preferences | `src/storage` | Validated values | NVS schema, validation, factory reset and alert ledger. Called only by the controller. |
+| Station | `src/network` | Session credentials, ESP-IDF events | Station mode, bounded reconnects, SNTP. Callbacks publish atomic flags only. |
+| Media task (AUDIO) | `src/audio` | One-slot job queue | SD mount, files, HTTPS client and I²S output; playback, provisioning and cancellation. |
+| SD inspection (RELAY/UNKNOWN) | `src/audio` | Boot or rescan | Temporary task that mounts the card and reads capacity, then exits. |
+
+## Data flow and concurrency
+
+- The UI sends a value copy of its draft through a one-element queue without waiting. It disables the page until the snapshot's `completed` counter changes. No LVGL pointer crosses tasks.
+- The controller wakes at least every 250 ms, polls the station, updates the schedule and overwrites a one-element snapshot queue. The UI peeks at that snapshot from a 250 ms LVGL timer.
+- Media requests are posted to a one-element overwrite queue with a generation token. A newer request cancels older work at the next bounded I/O step.
+- ESP-IDF event and SNTP callbacks only set atomic flags. No callback blocks on storage, network or audio.
+- The controller and UI tasks are subscribed to the task watchdog (10 s, panic and restart on expiry). The media task performs bounded I/O and is not subscribed.
+- Without a working display, the controller still runs; SD access stays disabled because the panel command bus shares the SD lines.
+
+## Clock authority
+
+Internal time is UTC (`time_t`). The configured POSIX TZ rule converts instants into the local date and display labels; monotonic `esp_timer` time drives retries, deadlines, dimming and jump detection.
+
+| Time source | When it applies |
+| --- | --- |
+| None | Cold start (power-on, brown-out). The board has no battery-backed calendar RTC. The UI requests manual entry or Wi-Fi synchronization; no schedule or alert is produced. |
+| Manual | User saved a valid local date and time. |
+| Network | SNTP completed a synchronization. |
+| Retained | A software, panic or watchdog reset occurred in the same power session after a reliable source had set the clock. A marker in RTC no-init memory records this. |
+
+A stored timestamp is never used to restore time. Changes of the timezone rule, preferences, the local date or clock validity trigger a new schedule. Each date is calculated in the fixed UTC offset that applies at its local noon; the resulting instants are exact UTC values, so a DST transition affects only display conversion. [Calculation and timezones](PRAYER_CALCULATION.md)
+
+## Alerts
+
+Only Fajr, Dhuhr, Asr, Maghrib and Isha generate alerts. A boundary is eligible during its first 60 seconds; afterwards it is stale and never replayed. Before dispatch, the controller commits a monotonic `(date, prayer)` key to NVS. A key at or below the stored high-water mark is not delivered again, which prevents repeats after a restart or a backward clock change. If the ledger cannot be read or written, scheduled delivery stops and the UI shows a storage error. A discontinuous wall-clock change of more than 2 s cancels playback and the visual notice.
+
+Known trade-offs: a power cut between the ledger commit and playback loses that alert; a clock mistakenly set into the future suppresses earlier alerts until the clock passes that point again or the user performs a factory reset.
+
+## Partition layout
+
+| Name | Type | Offset | Size | Purpose |
+| --- | --- | --- | --- | --- |
+| nvs | data/nvs | 0x9000 | 24 KiB | Preferences, alert ledger, PHY calibration |
+| phy_init | data/phy | 0xF000 | 4 KiB | PHY init data |
+| factory | app/factory | 0x10000 | 16,256 KiB | Firmware image |
+| coredump | data/coredump | 0xFF0000 | 64 KiB | Crash core dump (ELF) |
+
+The layout assumes 16 MiB flash. There is no OTA slot or internal media filesystem; firmware is installed over the USB serial bridge. Adding over-the-air updates later requires a new partition table, which must be written over serial once. [Partition table](../partitions.csv)
+
+## Proposed resource budgets
+
+These are design targets derived from the configuration and SDK documentation. They have not been measured.
+
+| Resource | Allocation or target |
+| --- | --- |
+| Flash | Application image target below 6 MiB, including about 1.4 MiB of generated font source compiled to roughly 0.5 MiB of glyph data, plus LVGL Montserrat 28/48. |
+| PSRAM | 460,800 B RGB framebuffer and 30,720 B LVGL draw buffer (32 lines). |
+| Internal DMA RAM | Two 4,800-pixel bounce buffers (19,200 B) plus LCD descriptors; SDSPI and I²S DMA buffers (I²S: 4 × 256 stereo frames, 4 KiB). Internal DMA memory cannot be substituted by PSRAM. |
+| Task stacks | Main/UI 12 KiB, controller 8 KiB, media 10 KiB (AUDIO only), temporary SD inspection 4 KiB. Keep at least 1 KiB headroom per task. |
+| Heap | Keep at least 48 KiB free internal heap during Wi-Fi plus HTTPS media. Allow about 96 KiB transient heap for one TLS connection. Internal allocations below 4 KiB stay internal; 48 KiB internal is reserved from PSRAM malloc. |
+| UI | Target below 256 KiB transient LVGL objects. Screens are rebuilt on navigation; the previous tree is deleted asynchronously. |
+| CPU and timing | Touch feedback below 100 ms; alert dispatch within 1 s of the boundary; LVGL loop yields every 2–25 ms. |
+
+Diagnostics: the boot log reports free internal RAM and PSRAM. The controller logs free and minimum internal heap, largest internal DMA block, PSRAM usage and stack headroom for the controller, UI and media tasks at boot and every hour. Core dumps are written to the coredump partition on panic. [RGB LCD driver](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-reference/peripherals/lcd/rgb_lcd.html) · [Task watchdog](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-reference/system/wdts.html)

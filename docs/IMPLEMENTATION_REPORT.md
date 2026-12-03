@@ -1,0 +1,52 @@
+# NurOS 1.0.0 implementation report
+
+**PARTIALLY IMPLEMENTED — INDEPENDENT QA PENDING**
+
+All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: no licensed, hosted Adhan recording in the supported format has been selected, and the board's capability variants (amplifier and relay routing, relay driver polarity, memory population) have not been identified on physical hardware. No build, test run, flash or measurement has been performed or recorded for this version.
+
+## Provenance
+
+The prayer calculator, method table and calendar arithmetic derive from InkSalah by limengdu (MIT). The exact upstream commit of the imported snapshot is unknown. NurOS 1.0.0 starts a fresh version history on the `main` branch of [devsolux/nuros](https://github.com/devsolux/nuros). No release tag or published release exists. Earlier targets, UI, configuration formats, assets and tests are not part of this code base, and no settings migration exists. [Notices](../NOTICE.md)
+
+## Implementation status
+
+| Area | Implemented | Remaining evidence or limitation |
+| --- | --- | --- |
+| Version and repository | `version.txt` 1.0.0 as sole version source, fresh changelog, English technical content, vendor-neutral agent instructions, manually dispatched CI. | Exact upstream commit unknown. |
+| Dependencies | PlatformIO Espressif32 9.0.0 (ESP-IDF 6.1.1), LVGL 9.6.0~1, ST7701 2.0.3, panel IO 1.0.1~1, GT911 1.2.2, resolver lock. [Development](DEVELOPMENT.md) | Lock re-resolution and compilation of all profiles. |
+| Architecture | Controller, UI, media and station owners; one-slot queues; atomic-flag callbacks; task watchdog; core dump; hourly diagnostics. [Architecture](ARCHITECTURE.md) | Concurrency review under load; watchdog fault injection. |
+| UI | 480 × 480 LVGL shell, central theme, large clock and countdown, schedule table with next-prayer highlight, settings draft with Save/Discard, idle dimming with wake-tap shield, widget registry. [Widgets](WIDGET_DEVELOPMENT.md) | Rendering, touch accuracy, responsiveness and minimum usable brightness on the panel. |
+| Prayer engine | 25 methods, Standard/Hanafi Asr, three high-latitude rules, seven adjustments, Qiyam, tabular Hijri, post-midnight Isha. [Calculation](PRAYER_CALCULATION.md) | Comparison with independent references across methods and latitudes. |
+| Schedule and alerts | Three-day UTC agenda, windows, countdown, 60 s eligibility, monotonic NVS ledger, jump cancellation. | Restart, DST and clock-jump behavior on the device. |
+| Time and setup | Explicit time sources (none, manual, SNTP, retained across warm reset), manual entry with gap/fold rejection, 50-entry zone catalog, conservative offline suggestion, custom POSIX rules, 24-hour default and 12-hour option, setup without Wi-Fi or SD. | No battery-backed RTC on the reference board. libc handling of all catalog rules on the target. |
+| Internationalization | Ten locales, compile-time column check, English fallback, RTL Arabic, embedded font subset, coverage tool. [Internationalization](INTERNATIONALIZATION.md) | Native-speaker review; on-device clipping and glyph inspection. |
+| Hardware profiles | UNKNOWN (default), RELAY, AUDIO; central pin ownership; I²S only on AUDIO; no relay control. [Hardware](HARDWARE.md) | Physical identification, relay polarity and pre-initialization pin levels. |
+| Storage and audio | SD mount without formatting, capacity reporting, PCM WAV playback, verified resumable provisioning, consent-based streaming, chime, visual fallback, single media owner. [Audio](AUDIO.md) | **Blocker:** no licensed recording endpoint configured. SD removal, power loss and speaker compatibility untested. |
+| Configuration and security | Versioned validated preference blob, confirmed factory reset with damaged-partition recovery, RAM-only credentials, TLS verification, bounded inputs. [Security](SECURITY.md) | NVS failure handling and consent transitions on the device. Settings are not encrypted at rest. |
+| Resources | Proposed budgets for flash, PSRAM, DMA, stacks, heap and timing. | All values unmeasured. |
+| Tests | Host tests for calculator, dates, timezone rules, manual time, schedule, alerts and localization, with sanitizers; documentation link and font coverage checks. | Not yet executed. Firmware-level and hardware tests do not exist yet. |
+
+## Decisions made without explicit guidance
+
+- **Clock validity.** A warm reset keeps a clock that a reliable source set earlier in the same power session (RTC no-init marker plus reset reason). A cold start always requires manual time or SNTP.
+- **High-latitude Isha.** Isha may fall after local midnight instead of making the day unavailable. Fajr through Maghrib must still lie within the civil day.
+- **Credentials.** RAM-only storage was kept, because protecting stored credentials requires irreversible eFuse configuration.
+- **Partitions.** One 16,256 KiB factory slot plus a 64 KiB core-dump partition. OTA slots were not reserved: a pre-flashed board may carry stale OTA data, and no update mechanism exists yet.
+- **Watchdog.** Task watchdog timeout 10 s with panic, so that a hung UI or controller restarts and keeps a valid clock.
+- **Zone suggestion.** Nearest reference city within 100 km, refused near a different civil rule. Zones with irregular rules (for example, Morocco) are left to custom rules.
+- **Audio format.** Canonical 16 kHz mono 16-bit PCM WAV keeps decoding and buffers bounded. Compressed codecs are not supported.
+- **Large digits.** LVGL's Montserrat 28/48 render the clock and countdown, avoiding a large multilingual font.
+
+## Assets and sources
+
+No third-party Adhan recording is bundled. The provisioning and streaming source is configured at build time (URL, exact size, SHA-256) and ships empty. Fonts are OFL 1.1; the panel initialization table is Apache-2.0. [Notices](../NOTICE.md) · [Audio sources](AUDIO.md)
+
+## Verification references
+
+| Topic | Document |
+| --- | --- |
+| Build, upload, backup and recovery | [Installation](INSTALLATION.md) |
+| Pins, profiles and memory assumptions | [Hardware](HARDWARE.md) |
+| Ownership, clock authority, alerts, partitions and budgets | [Architecture](ARCHITECTURE.md) |
+| Calculation, high latitudes and timezones | [Prayer calculation](PRAYER_CALCULATION.md) |
+| Release gates | [Release](RELEASE.md) |
