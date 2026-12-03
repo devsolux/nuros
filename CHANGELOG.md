@@ -25,6 +25,7 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 
 ### Changed
 
+- Sound is on by default (mute off, volume 50%), so the Adhan plays at prayer times without changing settings first. Settings saved earlier keep their mute choice.
 - Preferences schema 2 stores the selected recording. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
 - The media task stack grows from 10 KiB to 20 KiB, and the I²S DMA ring from 4 KiB to 11.25 KiB, for MP3 decoding and streaming.
 

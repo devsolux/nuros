@@ -1,6 +1,6 @@
 # Audio and storage
 
-Visual notifications work on all profiles. Select a verified AUDIO board and compatible speaker before enabling sound. Defaults are mute on, volume 50%, all five visual alerts enabled, downloads off and streaming off. Settings for muted playback and per-prayer alerts are independent. [Hardware](HARDWARE.md)
+Visual notifications work on all profiles. Select the AUDIO profile only for a verified board and compatible speaker: sound is on by default, so an AUDIO build plays at the first prayer time once the clock is valid. Defaults are mute off, volume 50%, all five alerts enabled, downloads off and streaming off. Without a recording on the card or streaming consent, the chime plays. Settings for muted playback and per-prayer alerts are independent. [Hardware](HARDWARE.md)
 
 ## Choosing an Adhan
 

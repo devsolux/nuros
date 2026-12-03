@@ -35,7 +35,7 @@ struct Preferences {
     uint8_t idle_minutes = 3;     // 0 = never dim
     uint8_t wifi = 0;             // User consent for station mode and SNTP
     uint8_t volume = 50;          // Percent
-    uint8_t muted = 1;
+    uint8_t muted = 0;            // Sound on: the Adhan plays at prayer times (AUDIO only)
     uint8_t alerts = kAllAlerts;  // Bit per obligatory prayer
     uint8_t streaming = 0;        // Consent for online playback
     uint8_t downloads = 0;        // Consent for SD provisioning
