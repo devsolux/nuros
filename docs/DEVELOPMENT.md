@@ -17,8 +17,9 @@ Use VS Code with the PlatformIO IDE extension. The firmware uses ESP-IDF C and C
 | esp_lcd_st7701 | 2.0.3 | Requires IDF ≥ 5.4; supports ESP32-S3. [Registry](https://components.espressif.com/components/espressif/esp_lcd_st7701) |
 | esp_lcd_panel_io_additions | 1.0.1~1 | 3-wire SPI panel IO. [Registry](https://components.espressif.com/components/espressif/esp_lcd_panel_io_additions) |
 | esp_lcd_touch_gt911 | 1.2.2 | [Registry](https://components.espressif.com/components/espressif/esp_lcd_touch_gt911) |
+| esp_audio_codec | 2.6.2 | MP3 decoder (simple decoder API). Resolved for every profile and called only on AUDIO. Prebuilt libraries under the Espressif Modified MIT License, limited to Espressif products. [License](../LICENSES/Espressif-Modified-MIT.txt) [Registry](https://components.espressif.com/components/espressif/esp_audio_codec/versions/2.6.2) |
 
-Direct dependencies are pinned exactly in the component manifest. The resolver lock records component hashes and transitive pins (esp_lcd_touch 1.2.1, esp_io_expander 1.2.1, cmake_utilities 0.5.3). Keep the lock in version control and re-resolve it whenever the manifest changes or an optional LVGL dependency is enabled. [Manifest](../src/idf_component.yml) · [Lock](../dependencies.lock)
+Direct dependencies are pinned exactly in the component manifest. The resolver lock records component hashes and transitive pins (esp_lcd_touch 1.2.1, esp_io_expander 1.2.1, cmake_utilities 0.5.3). Keep the lock in version control and re-resolve it whenever the manifest changes or an optional LVGL dependency is enabled. Adding `esp_audio_codec` requires a firmware build to re-resolve the lock, and the result must be committed. [Manifest](../src/idf_component.yml) · [Lock](../dependencies.lock)
 
 ## Source layout
 
@@ -29,11 +30,11 @@ Direct dependencies are pinned exactly in the component manifest. The resolver l
 | `src/app/controller.*` | Controller task: clock validity, schedule refresh, alerts, command handling. |
 | `src/storage` | NVS preferences and alert ledger; microSD storage manager and its decision rules (plain C++). |
 | `src/network` | Wi-Fi station and SNTP. |
-| `src/audio` | Playback and provisioning. |
+| `src/audio` | Media task: playback, MP3 decoding, card copies and streaming (`media.*`). Embedded recording catalog with lookups, URLs, card paths and input checks (`adhan_catalog.*`, plain C++); `adhan_catalog.inc` is generated. |
 | `src/board` | Pin ownership, shared SPI bus, display, touch and backlight. |
 | `src/ui` | LVGL theme, shell, prayer widget, settings pages, translations, formatting and generated fonts. |
 | `test/host` | Host unit tests for the plain C++ modules. |
-| `tools` | Font generation, font coverage check and the host UI preview. |
+| `tools` | Font generation, font coverage check, recording catalog generator and the host UI preview. |
 
 ## Conventions
 
@@ -52,7 +53,10 @@ cmake --build build/host-tests
 ctest --test-dir build/host-tests --output-on-failure
 python3 test/documentation_links_test.py
 python3 tools/check_font_coverage.py
+python3 tools/generate_adhan_catalog.py --check
 ```
+
+The last command fails when `src/audio/adhan_catalog.inc` no longer matches `docs/adhan/links.json`. Run it without `--check` to regenerate the table. [Maintaining the catalog](AUDIO.md#maintaining-the-catalog)
 
 ## UI preview
 
@@ -63,6 +67,9 @@ pio run -e nuros-unknown          # once, fetches LVGL
 cmake -S tools/ui-preview -B build/ui-preview
 cmake --build build/ui-preview
 ./build/ui-preview/nuros_ui_preview build/ui-preview
+./build/ui-preview/nuros_ui_preview_audio build/ui-preview
 ```
+
+The second binary is built with `NUROS_BOARD_AUDIO`. It renders the notifications page with the volume and Adhan controls in several media states (`audio-alerts-*.png`). The first binary also renders the recording picker (`page-adhan*.png`).
 
 The manually dispatched CI workflow runs these checks and builds all three firmware environments. Firmware build commands and profile selection are in the installation guide. [Installation](INSTALLATION.md) · [CI workflow](../.github/workflows/ci.yml)

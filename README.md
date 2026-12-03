@@ -17,7 +17,7 @@ NurOS (from the Turkish *nur*, “light”) is an offline-first prayer clock for
 - 24-hour clock by default, 12-hour AM/PM on request. Ten built-in UI languages: English, German, French, Italian, Dutch, Spanish, Turkish, Arabic (RTL), Indonesian and Simplified Chinese. [Languages](docs/INTERNATIONALIZATION.md)
 - Full-screen prayer alerts with restart-safe deduplication; brightness slider with live preview and idle dimming.
 - Optional Wi-Fi for SNTP time synchronization. Credentials stay in RAM only.
-- On identified audio hardware: local WAV playback from microSD, consent-based verified download to SD or online streaming of a configured licensed recording, and a built-in chime. [Audio and storage](docs/AUDIO.md)
+- On identified audio hardware: choose one of 231 Adhan recordings by region, with title and size in MiB. The recording is downloaded to microSD and verified so it plays offline, or streamed from GitHub when there is no card. Your own `adhan.mp3` or `adhan.wav` takes precedence, and a built-in chime is the fallback. Downloads and streaming each need consent. [Audio and storage](docs/AUDIO.md)
 
 ## Getting started
 

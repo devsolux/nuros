@@ -4,7 +4,7 @@
 
 Wi-Fi and online media are optional and require explicit consent. The firmware does not start an access point, request IP geolocation, accept remote configuration or send telemetry. SNTP uses `pool.ntp.org` when the user enables Wi-Fi; SNTP time is unauthenticated, and a manual clock is always available.
 
-Media downloads and streaming use ESP-TLS with the ESP-IDF certificate bundle (certificate chain and hostname verification), refuse redirects and unknown content lengths, and enforce byte, time and I/O bounds. [Audio and storage](AUDIO.md)
+Media downloads and streaming fetch only release assets of this repository, at URLs built from the embedded catalog. They use ESP-TLS with the ESP-IDF certificate bundle (certificate chain and hostname verification) on every hop. At most three redirects are followed, each manually, and each only to `github.com` or GitHub's release asset hosts over HTTPS; a response with repeated `Location` headers is refused. Responses need the exact catalog length, and byte, time and I/O bounds apply. Requests carry no credentials or device identifiers, but GitHub sees the public IP address and which recording is requested. [Network rules](AUDIO.md#network-rules)
 
 ## Credentials
 
@@ -18,7 +18,7 @@ Location and prayer preferences are not encrypted at rest. A person with physica
 
 ## Files and inputs
 
-User text input is bounded (coordinates, rules, SSID, password). Custom timezone rules are validated against a strict POSIX subset before use. Media uses fixed or digest-derived paths under `/sd/nuros`, a size-bounded staging file and SHA-256 verification before promotion. User-supplied WAV files are treated as untrusted input and checked against the supported header and size limit. The firmware never deletes user files. Formatting is limited to a card that has no readable FAT volume. It requires a confirmation on the device, and the firmware verifies that the card is the one the user confirmed. [Format recovery](STORAGE.md#format-recovery)
+User text input is bounded (coordinates, rules, SSID, password). Custom timezone rules are validated against a strict POSIX subset before use. Media uses digest-derived paths under `/sd/nuros`, a size-bounded staging file and SHA-256 verification against the embedded catalog before promotion. A card copy plays only after its digest was verified on the current mount. A download that fails verification is kept as `<sha256>.bad`. A persisted selection must be a well-formed asset name; a name the catalog does not list selects the chime. User-supplied WAV and MP3 files are treated as untrusted input. WAV files must match the supported header, MP3 files must start with an ID3v2 tag or frame header, and both are limited to 16 MiB. The decoder rejects unsupported channel counts and sample rates. The firmware never deletes user files. Formatting is limited to a card that has no readable FAT volume. It requires a confirmation on the device, and the firmware verifies that the card is the one the user confirmed. [Format recovery](STORAGE.md#format-recovery)
 
 ## Factory reset and recovery
 

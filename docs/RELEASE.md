@@ -11,7 +11,7 @@ A release candidate requires recorded evidence for each gate. Record results, co
 3. **Host checks.** Host unit tests with sanitizers, documentation link check, font coverage check and static analysis.
 4. **Hardware identity and safety.** Board revision, flash and PSRAM size, capability variant, safe inactive behavior of relay/audio lines, backup and recovery path.
 5. **Functional behavior.** First-run setup offline, clock sources and invalid-time suppression, DST and clock jumps, alert deduplication across restarts, all ten locales, settings persistence and factory reset.
-6. **Storage and media.** Card states (none, full, read-only, removed, corrupt), provisioning interruption and resume, streaming failures, playback cancellation and fallbacks on AUDIO hardware.
+6. **Storage and media.** Card states (none, full, read-only, removed, corrupt), download interruption and resume, MP3 playback at each sample rate in the catalog, streaming start time, failures and redirects, playback cancellation and fallbacks on AUDIO hardware.
 7. **Resources.** Measured heap minimum, largest DMA block, PSRAM use, stack headroom, CPU load, display underflow and audio underruns compared with the budgets. [Resource budgets](ARCHITECTURE.md#proposed-resource-budgets)
 
 Release eligibility requires all gates to pass without unresolved release-blocking defects or safety issues.

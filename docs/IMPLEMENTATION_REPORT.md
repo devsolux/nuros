@@ -2,16 +2,16 @@
 
 **PARTIALLY IMPLEMENTED — INDEPENDENT QA PENDING**
 
-All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: no licensed, hosted Adhan recording in the supported format has been selected, and the board's capability variants (amplifier and relay routing, relay driver polarity, memory population) have not been identified on physical hardware.
+All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: the creators, permissions and licenses of the hosted Adhan recordings are not recorded, and the board's capability variants (amplifier and relay routing, relay driver polarity, memory population) have not been identified on physical hardware.
 
 ## Verification record
 
 | Check | Result (2026-12-03, macOS workstation) |
 | --- | --- |
-| Firmware builds | `pio run -e nuros-unknown -e nuros-relay -e nuros-audio` with PlatformIO Core 6.2.0, Espressif32 9.0.0, ESP-IDF 6.1.1: all three succeed without warnings in project sources. Images: 2,166,957 B (UNKNOWN), 2,166,753 B (RELAY), 2,378,989 B (AUDIO); static RAM about 52 KB. |
-| Host unit tests | 26 cases, 0 failures, AddressSanitizer and UBSan enabled (Apple Clang). |
-| Documentation links, font coverage | Pass. |
-| UI preview | All pages, both themes and six locales rendered with `tools/ui-preview`; layout, clipping and right-to-left order reviewed visually. |
+| Firmware builds | `pio run -e nuros-unknown -e nuros-relay -e nuros-audio` with PlatformIO Core 6.2.0, Espressif32 9.0.0, ESP-IDF 6.1.1: all three succeed without warnings in project sources. Images: 2,242,592 B (UNKNOWN), 2,242,608 B (RELAY), 2,526,176 B (AUDIO); static RAM 54,252 B (UNKNOWN, RELAY) and 54,428 B (AUDIO). The build re-resolved `dependencies.lock` for `esp_audio_codec` 2.6.2. |
+| Host unit tests | 42 cases, 0 failures, no compiler warnings, AddressSanitizer and UBSan enabled (Apple Clang). |
+| Documentation links, font coverage, catalog freshness | Pass. Fonts regenerated from hash-verified Noto originals with lv_font_conv 1.5.3; the clock font output was unchanged. |
+| UI preview | All pages, both themes and six locales rendered with `tools/ui-preview`; layout, clipping and right-to-left order reviewed visually. The Adhan picker (English dark and light, German, Arabic, Chinese) and the AUDIO notifications page (stored, downloading, chime only, Arabic) were reviewed with both preview binaries. |
 | Flashing, hardware behavior, measurements | Not performed. |
 
 ## Provenance
@@ -23,7 +23,7 @@ The prayer calculator, method table and calendar arithmetic derive from InkSalah
 | Area | Implemented | Remaining evidence or limitation |
 | --- | --- | --- |
 | Version and repository | `version.txt` 1.0.0 as sole version source, fresh changelog, English technical content, vendor-neutral agent instructions, manually dispatched CI. | Exact upstream commit unknown. |
-| Dependencies | PlatformIO Espressif32 9.0.0 (ESP-IDF 6.1.1), LVGL 9.6.0~1, ST7701 2.0.3, panel IO 1.0.1~1, GT911 1.2.2, resolver lock. [Development](DEVELOPMENT.md) | Lock re-resolution and compilation of all profiles. |
+| Dependencies | PlatformIO Espressif32 9.0.0 (ESP-IDF 6.1.1), LVGL 9.6.0~1, ST7701 2.0.3, panel IO 1.0.1~1, GT911 1.2.2, esp_audio_codec 2.6.2, resolver lock. [Development](DEVELOPMENT.md) | Re-resolve the lock after every manifest change. |
 | Architecture | Controller, UI, media and station owners; one-slot queues; atomic-flag callbacks; task watchdog; core dump; hourly diagnostics. [Architecture](ARCHITECTURE.md) | Concurrency review under load; watchdog fault injection. |
 | UI | Design system with dark/light/auto themes, home widget (96 px clock, next-prayer card, daily grid), sectioned settings with draft/save editors, setup wizard, alert overlay, toasts, idle dimming and return-to-home, widget registry, host preview. [UI](WIDGET_DEVELOPMENT.md) | Colors, touch accuracy, responsiveness and minimum usable brightness on the physical panel. |
 | Prayer engine | 25 methods, Standard/Hanafi Asr, three high-latitude rules, seven adjustments, Qiyam, tabular Hijri, post-midnight Isha. [Calculation](PRAYER_CALCULATION.md) | Comparison with independent references across methods and latitudes. |
@@ -31,10 +31,10 @@ The prayer calculator, method table and calendar arithmetic derive from InkSalah
 | Time and setup | Explicit time sources (none, manual, SNTP, retained across warm reset), manual entry with gap/fold rejection, 50-entry zone catalog, conservative offline suggestion, custom POSIX rules, 24-hour default and 12-hour option, setup without Wi-Fi or SD. | No battery-backed RTC on the reference board. libc handling of all catalog rules on the target. |
 | Internationalization | Ten locales, compile-time column check, English fallback, RTL Arabic, embedded font subset, coverage tool. [Internationalization](INTERNATIONALIZATION.md) | Native-speaker review; on-device clipping and glyph inspection. |
 | Hardware profiles | UNKNOWN (default), RELAY, AUDIO; central pin ownership; I²S only on AUDIO; no relay control. [Hardware](HARDWARE.md) | Physical identification, relay polarity and pre-initialization pin levels. |
-| Storage and audio | Hot-swap storage manager with leases, gated I/O and status probes ([Storage](STORAGE.md)), SD mount, user-confirmed FAT32 format of unreadable cards, capacity reporting, PCM WAV playback, verified resumable provisioning, consent-based streaming, chime, visual fallback, single media owner. [Audio](AUDIO.md) | **Blocker:** no licensed recording endpoint configured. SD removal during I/O, formatting, the card-detect path, power loss and speaker compatibility untested on hardware. |
+| Storage and audio | Hot-swap storage manager with leases, gated I/O and status probes ([Storage](STORAGE.md)), SD mount, user-confirmed FAT32 format of unreadable cards, capacity reporting, MP3 and PCM WAV playback, embedded catalog of 231 recordings with a region picker, verified resumable SD copies, consent-based streaming from GitHub releases with a redirect allowlist, chime, visual fallback, single media owner. [Audio](AUDIO.md) | **Blocker:** creators and licenses of the hosted recordings are not recorded. MP3 decoding load, stream start time, redirects, SD removal during I/O, formatting, the card-detect path, power loss and speaker compatibility untested on hardware. |
 | Configuration and security | Versioned validated preference blob, confirmed factory reset with damaged-partition recovery, RAM-only credentials, TLS verification, bounded inputs. [Security](SECURITY.md) | NVS failure handling and consent transitions on the device. Settings are not encrypted at rest. |
 | Resources | Proposed budgets for flash, PSRAM, DMA, stacks, heap and timing. | All values unmeasured. |
-| Tests | Host tests for calculator, dates, timezone rules, manual time, schedule, alerts and localization, with sanitizers; documentation link and font coverage checks; UI preview renderer. | Executed on the workstation (see verification record). Firmware-level and hardware tests do not exist yet. |
+| Tests | Host tests for calculator, dates, timezone rules, manual time, schedule, alerts, localization and the recording catalog (lookups, URLs, card paths, sizes, MP3 signatures, redirect allowlist), with sanitizers; catalog freshness check; documentation link and font coverage checks; UI preview renderer. | Executed on the workstation (see verification record). Firmware-level and hardware tests do not exist yet. |
 
 ## Decisions made without explicit guidance
 
@@ -44,14 +44,14 @@ The prayer calculator, method table and calendar arithmetic derive from InkSalah
 - **Partitions.** One 16,256 KiB factory slot plus a 64 KiB core-dump partition. OTA slots were not reserved: a pre-flashed board may carry stale OTA data, and no update mechanism exists yet.
 - **Watchdog.** Task watchdog timeout 10 s with panic, so that a hung UI or controller restarts and keeps a valid clock.
 - **Zone suggestion.** Nearest reference city within 100 km, refused near a different civil rule. Zones with irregular rules (for example, Morocco) are left to custom rules.
-- **Audio format.** Canonical 16 kHz mono 16-bit PCM WAV keeps decoding and buffers bounded. Compressed codecs are not supported.
+- **Audio format.** MP3 through Espressif's decoder, because the published recordings are MP3 and PCM copies would be several times larger. Canonical 16 kHz mono 16-bit PCM WAV remains supported for user files. Input, output and DMA buffers stay bounded.
 - **Fonts.** A digits-only 96 px Roboto font renders the clock; 20 px and 28 px multilingual subsets cover body text and headings. Line heights are tightened in code because the generated metrics reserve room for rare stacked Arabic marks.
 - **Panel timing.** The manufacturer-verified 16 MHz timing replaces Espressif's 26 MHz board definition to lower PSRAM bandwidth.
 - **Right-to-left numbers.** Times and dates use separate left-to-right labels because LVGL misorders digits and separators in mixed Arabic labels.
 
 ## Assets and sources
 
-No third-party Adhan recording is bundled. The provisioning and streaming source is configured at build time (URL, exact size, SHA-256) and ships empty. Fonts are OFL 1.1; the panel initialization table is Apache-2.0. [Notices](../NOTICE.md) · [Audio sources](AUDIO.md)
+No Adhan recording is bundled. The firmware embeds a catalog (file names, titles, sizes and SHA-256 digests) of recordings published as release assets of this repository. It is generated from `docs/adhan/links.json`, and the device fetches only the recording the user selects. Fonts are OFL 1.1; the panel initialization table is Apache-2.0. [Notices](../NOTICE.md) · [Audio sources](AUDIO.md)
 
 ## Verification references
 

@@ -12,13 +12,13 @@ NurOS is a single ESP-IDF application running on the SDK's FreeRTOS kernel. The 
 | Preferences | `src/storage` | Validated values | NVS schema, validation, factory reset and alert ledger. Called only by the controller. |
 | Station | `src/network` | Session credentials, ESP-IDF events | Station mode, bounded reconnects, SNTP. Callbacks publish atomic flags only. |
 | Storage manager | `src/storage/sd_card.*`, `src/storage/sd_policy.*` | Card-detect interrupt, rescan and probe requests | Sole owner of the microSD volume lifecycle on all profiles: debounce, mount, unmount, interface reset, leases, capacity and `NUROS_STORAGE_EVENT`. Never writes files; formats an unreadable card only on a confirmed user request. [Storage](STORAGE.md) |
-| Media task (AUDIO) | `src/audio` | One-slot job queue | SD files under storage leases, HTTPS client and I²S output; playback, provisioning and cancellation. |
+| Media task (AUDIO) | `src/audio` | One-slot job queue, embedded recording catalog | SD files under storage leases, HTTPS client, MP3 decoder and I²S output; playback, verified card copies of the selected recording, streaming and cancellation. [Audio](AUDIO.md) |
 
 ## Data flow and concurrency
 
 - The UI sends a value copy of its draft through a one-element queue without waiting. It disables the page until the snapshot's `completed` counter changes. No LVGL pointer crosses tasks.
 - The controller wakes at least every 250 ms, polls the station, updates the schedule and overwrites a one-element snapshot queue. The UI peeks at that snapshot from a 250 ms LVGL timer.
-- Media requests are posted to a one-element overwrite queue with a generation token. A newer request cancels older work at the next bounded I/O step.
+- Media requests are posted to a one-element overwrite queue with a generation token. A newer request cancels older work at the next bounded I/O step. A card sync never displaces queued work. When playback or a stop pre-empts a sync, the media task queues it again once it is idle.
 - ESP-IDF event and SNTP callbacks only set atomic flags. No callback blocks on storage, network or audio.
 - The controller and UI tasks are subscribed to the task watchdog (10 s, panic and restart on expiry). The media and storage tasks perform bounded I/O and are not subscribed.
 - Without a working display, the controller still runs; SD access stays disabled because the panel command bus shares the SD lines and never hands them over.
@@ -60,11 +60,11 @@ These are design targets derived from the configuration and SDK documentation. A
 
 | Resource | Allocation or target |
 | --- | --- |
-| Flash | Application image target below 6 MiB. Built images are 2.17 MB (UNKNOWN, RELAY) and 2.38 MB (AUDIO), including the 20 px, 28 px and 96 px generated fonts and LVGL Montserrat 20/28. |
+| Flash | Application image target below 6 MiB. Built images are 2.24 MB (UNKNOWN, RELAY) and 2.53 MB (AUDIO). They include the 20 px, 28 px and 96 px generated fonts, LVGL Montserrat 20/28 and the recording catalog (about 32 KB of tables and strings). The AUDIO image also includes the MP3 decoder. |
 | PSRAM | 460,800 B RGB framebuffer and 30,720 B LVGL draw buffer (32 lines). |
-| Internal DMA RAM | Two 4,800-pixel bounce buffers (19,200 B) plus LCD descriptors; SDSPI and I²S DMA buffers (I²S: 4 × 256 stereo frames, 4 KiB). Internal DMA memory cannot be substituted by PSRAM. |
-| Task stacks | Main/UI 12 KiB, controller 8 KiB, media 10 KiB (AUDIO only), storage manager 5 KiB (priority 2, core 1), default event loop 2.3 KiB (created by the storage manager or Wi-Fi). Keep at least 1 KiB headroom per task. |
-| Heap | Keep at least 48 KiB free internal heap during Wi-Fi plus HTTPS media. Allow about 96 KiB transient heap for one TLS connection. Internal allocations below 4 KiB stay internal; 48 KiB internal is reserved from PSRAM malloc. |
+| Internal DMA RAM | Two 4,800-pixel bounce buffers (19,200 B) plus LCD descriptors; SDSPI and I²S DMA buffers (I²S: 6 × 480 stereo 16-bit frames, 11,520 B, about 65 ms at 44.1 kHz to absorb network jitter). Internal DMA memory cannot be substituted by PSRAM. |
+| Task stacks | Main/UI 12 KiB, controller 8 KiB, media 20 KiB (AUDIO only; Espressif's guidance for a decoding task, shared with TLS), storage manager 5 KiB (priority 2, core 1), default event loop 2.3 KiB (created by the storage manager or Wi-Fi). Keep at least 1 KiB headroom per task. |
+| Heap | Keep at least 48 KiB free internal heap during Wi-Fi plus HTTPS media. Allow about 96 KiB transient heap for one TLS connection. The HTTP client uses 1 KiB receive and 2 KiB transmit buffers; signed asset redirect URLs are about 900 bytes. During MP3 playback the decoder holds about 28 KB of state plus a 2 KiB input buffer and a 4.5–16 KiB PCM buffer. Internal allocations below 4 KiB stay internal; 48 KiB internal is reserved from PSRAM malloc. |
 | UI | Target below 256 KiB transient LVGL objects. Screens are rebuilt on navigation; the previous tree is deleted asynchronously. The 250 ms refresh changes labels and styles only when values change. |
 | CPU and timing | Touch feedback below 100 ms; alert dispatch within 1 s of the boundary; LVGL loop yields every 2–25 ms. |
 

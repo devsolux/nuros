@@ -14,9 +14,20 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - Modern LVGL interface for the 480 × 480 panel: design system with dark, light and automatic themes; home screen with 96 px clock, weekday, Hijri date, next-prayer countdown with progress and a daily prayer grid; sectioned settings with draft/save editors, sliders, switches, steppers and date/time wheels; guided first-run setup; full-screen alert with dismiss; toasts; idle dimming with wake-tap protection and automatic return to the home screen.
 - Ten UI locales with runtime switching, English fallback, Arabic RTL layout, localized weekday and Hijri month names, and embedded 20/28 px multilingual and 96 px clock fonts.
 - Optional Wi-Fi station with bounded reconnects and SNTP; RAM-only credentials.
-- AUDIO profile: local PCM WAV playback, verified resumable SD provisioning, consent-based HTTPS streaming and a synthesized chime.
+- AUDIO profile: MP3 and PCM WAV playback, a user-selected Adhan, verified resumable SD copies, consent-based HTTPS streaming and a synthesized chime.
+- Adhan picker with 231 recordings in nine regions. Each row shows the title (Arabic title in the Arabic interface) and the size in MiB. The selected recording is downloaded to the SD card and verified so it plays offline (offline first). Without a verified copy, it is streamed from its GitHub release (realtime). Downloads resume with HTTP range requests, and redirects stay on GitHub hosts. A user's `adhan.mp3` or `adhan.wav` on the card still plays first.
+- Embedded recording catalog generated from `docs/adhan/links.json`, with host tests and a CI freshness check.
 - Task watchdog supervision, core dumps to flash and periodic heap and stack diagnostics.
 - Manufacturer-verified 16 MHz panel timing and GT911 touch detection at either I²C address.
 - Host unit tests for calculation, civil time, scheduling and localization, and a host UI preview renderer.
 - microSD hot-swap storage manager on all profiles: optional debounced card-detect interrupt, removal probes on boards without a switch, gated I/O that fails fast on removal, file leases with deferred unmount, a shared SPI bus mutex with an explicit panel handoff, and `NUROS_STORAGE_EVENT` notifications.
 - Format recovery for SD cards that NurOS cannot read (exFAT, NTFS, unformatted or damaged). A dialog offers to format the card. A confirmation page shows its size, warns that every file will be erased and reports progress. The card is formatted as FAT32 (FAT16 up to 2 GB) only if its hardware identity still matches the confirmed card.
+
+### Changed
+
+- Preferences schema 2 stores the selected recording. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
+- The media task stack grows from 10 KiB to 20 KiB, and the I²S DMA ring from 4 KiB to 11.25 KiB, for MP3 decoding and streaming.
+
+### Removed
+
+- The build-time **NurOS licensed recording** options (`CONFIG_NUROS_ADHAN_URL`, `CONFIG_NUROS_ADHAN_BYTES`, `CONFIG_NUROS_ADHAN_SHA256`). The recording is now chosen on the device from the embedded catalog.
