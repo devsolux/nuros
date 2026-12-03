@@ -2,7 +2,7 @@
 
 **PARTIALLY IMPLEMENTED — INDEPENDENT QA PENDING**
 
-All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: the creators, permissions and licenses of the hosted Adhan recordings are not recorded, and hardware qualification has only started. The reference unit (16 MB flash, 8 MB PSRAM, relay variant per its owner) boots NurOS on the UNKNOWN profile; the documented conversion to the audio variant (moving three 0 Ω links) is not yet performed or verified.
+All firmware features for 1.0.0 are implemented in source. Two blockers remain outside the code: the creators, permissions and licenses of the hosted Adhan recordings are not recorded, and hardware qualification has only started. The reference unit (16 MB flash, 8 MB PSRAM, relay variant per its owner) boots NurOS on the AUDIO profile, flashed at the owner's request after the relay-to-audio instructions; sound output, the link rework and the speaker are not yet verified.
 
 ## Verification record
 
@@ -14,7 +14,8 @@ All firmware features for 1.0.0 are implemented in source. Two blockers remain o
 | UI preview | All pages, both themes and six locales rendered with `tools/ui-preview`; layout, clipping and right-to-left order reviewed visually. The Adhan picker (English dark and light, German, Arabic, Chinese, with the preview bar idle and playing), the Fajr picker (Fajr group, **Same as other prayers**, a region, Arabic) and the AUDIO notifications page (stored, downloading, chime only, Wi-Fi off, Fajr following the Adhan, Arabic) were reviewed with both preview binaries. |
 | Board identification (read-only) | esptool 5.4.0 over the CH340 bridge: ESP32-S3 (QFN56) revision 0.2, 16 MB quad flash, 8 MB embedded PSRAM, secure boot and flash encryption disabled. The installed application is the factory Arduino firmware (built 25 Nov 2023, ESP-IDF 5.1.1). The owner reports the relay variant. Nothing was written to the board. |
 | Flashing and first boot | `pio run -e nuros-unknown -t upload` on the reference unit (relay variant, links not yet moved) wrote the bootloader, partition table and 2,256,784 B application with verified hashes. At the owner's request there was no backup, so the factory firmware is gone; the chip was not erased. The boot log shows QIO flash at 80 MHz, 8 MB octal PSRAM passing its test, NurOS 1.0.0 with profile UNKNOWN, ST7701 panel initialization, GT911 touch ID 911 and no settings storage error. Without a card, SD initialization timed out and the GPIO driver warned about GPIO 42 (card chip select). |
-| Hardware behavior, measurements | Display, touch and setup not yet confirmed on screen. The relay-to-audio rework and the AUDIO profile are not yet performed or verified. [Converting a relay board](HARDWARE.md#converting-a-relay-board-to-audio) |
+| AUDIO upload and boot | At the owner's request after the [relay-to-audio procedure](HARDWARE.md#converting-a-relay-board-to-audio), `pio run -e nuros-audio -t upload` wrote the 2,542,288 B application with verified hashes. The boot log shows profile AUDIO, internal heap 218,563 B free (minimum 169,608 B, largest DMA block 126,976 B) and media task stack headroom 19,636 of 20,480 B before any playback; the rest matches the UNKNOWN boot. The I²S pins are configured only when sound plays, so booting does not drive GPIO 1, 2 or 40. The link state and the speaker were not checked. |
+| Hardware behavior, measurements | Display, touch and setup not yet confirmed on screen. Sound output, MP3 decoding, streaming and downloads are not yet tested; the relay-to-audio rework is not verified. [Converting a relay board](HARDWARE.md#converting-a-relay-board-to-audio) |
 
 ## Provenance
 
