@@ -1,6 +1,6 @@
 # Installation and recovery
 
-The upload and first boot below were validated on one reference unit (a relay variant, macOS workstation, PlatformIO CLI); recovery, the audio profile and the other steps are not yet validated on hardware. Flash only an identified board, preferably after backing up its original firmware. Keep the device isolated from mains loads and identify its memory and capability variant before uploading. [Hardware](HARDWARE.md)
+The upload, first boot and AUDIO chime below were validated on one reference unit (a relay board converted to audio, macOS workstation, PlatformIO CLI); recovery, recorded Adhan playback and the other steps are not yet validated on hardware. Flash only an identified board, preferably after backing up its original firmware. Keep the device isolated from mains loads and identify its memory and capability variant before uploading. [Hardware](HARDWARE.md)
 
 ## Workstation
 
