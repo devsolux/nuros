@@ -239,15 +239,23 @@ int open_remote(Reader &r, const AdhanRecording &rec, uint32_t offset, uint32_t 
     for (unsigned hop = 0; hop <= kAdhanMaxRedirects; ++hop) {
         if (!current(job) || esp_timer_get_time() >= r.expires) return 0;
         r.headers = {0, false, -1};
-        if (esp_http_client_open(r.http, 0) != ESP_OK) return 0;
+        const esp_err_t opened = esp_http_client_open(r.http, 0);
+        if (opened != ESP_OK) {
+            ESP_LOGW(kTag, "Connection failed (hop %u): %s", hop, esp_err_to_name(opened));
+            return 0;
+        }
         const int64_t length = esp_http_client_fetch_headers(r.http);
         const int status = esp_http_client_get_status_code(r.http);
-        if (status == 200) return length == int64_t(rec.bytes) ? 200 : 0;
-        if (status == 206) {
-            return offset && r.headers.range_start == long(offset) && length == int64_t(rec.bytes - offset) ? 206 : 0;
+        if (status == 200 || status == 206) {
+            const int64_t expected = int64_t(rec.bytes - (status == 206 ? offset : 0));
+            const bool ranged = offset && r.headers.range_start == long(offset);
+            const bool exact = length == expected && (status == 200 || ranged);
+            if (!exact) ESP_LOGW(kTag, "HTTP %d with %lld bytes, expected %lld", status, (long long)length,
+                                 (long long)expected);
+            return exact ? status : 0;
         }
         if (!redirect(status) || !r.headers.redirect_ok || esp_http_client_set_redirection(r.http) != ESP_OK) {
-            ESP_LOGW(kTag, "Download refused: HTTP %d", status);
+            ESP_LOGW(kTag, "Request refused: HTTP %d", status);
             return 0;
         }
         esp_http_client_close(r.http);
@@ -327,10 +335,19 @@ struct Output {
             stop();
             if (i2s.enabled) return false;
             i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(hz);
-            if (i2s_channel_reconfig_std_clock(i2s.handle, &clk) != ESP_OK) return false;
+            const esp_err_t err = i2s_channel_reconfig_std_clock(i2s.handle, &clk);
+            if (err != ESP_OK) {
+                ESP_LOGW(kTag, "I2S clock %u Hz: %s", unsigned(hz), esp_err_to_name(err));
+                return false;
+            }
             i2s.rate = hz;
         }
-        if (!i2s.enabled) i2s.enabled = i2s_channel_enable(i2s.handle) == ESP_OK;
+        if (!i2s.enabled) {
+            const esp_err_t err = i2s_channel_enable(i2s.handle);
+            if (err != ESP_OK) ESP_LOGW(kTag, "I2S enable: %s", esp_err_to_name(err));
+            i2s.enabled = err == ESP_OK;
+        }
+        if (i2s.enabled) ESP_LOGI(kTag, "Output on at %u Hz, volume %u%%", unsigned(hz), gain);
         return i2s.enabled;
     }
     // `frames` frames of `channels` interleaved 16-bit samples.
@@ -344,7 +361,12 @@ struct Output {
                 stereo[2 * i] = stereo[2 * i + 1] = int16_t(sample * scale / 100);
             }
             size_t written = 0;
-            if (i2s_channel_write(i2s.handle, stereo, n * 4, &written, 200) != ESP_OK || written != n * 4) return false;
+            const esp_err_t err = i2s_channel_write(i2s.handle, stereo, n * 4, &written, 200);
+            if (err != ESP_OK || written != n * 4) {
+                ESP_LOGW(kTag, "I2S write: %s, %u of %u bytes", esp_err_to_name(err), unsigned(written),
+                         unsigned(n * 4));
+                return false;
+            }
             pcm += n * channels;
             frames -= n;
         }
@@ -439,14 +461,22 @@ bool playable(const esp_audio_simple_dec_info_t &info)
 bool play_mp3(Reader &reader, uint32_t bytes, bool sniff, Output &out, const Job &job)
 {
     Mp3 mp3;
-    if (!mp3.open()) return false;
+    uint32_t left = bytes;
+    // Cancellation is not a failure; anything else is logged once with the
+    // position, so a silent playback on the device can be explained.
+    const auto fail = [&](const char *why, int code = 0) {
+        if (current(job)) {
+            ESP_LOGW(kTag, "MP3 stopped at byte %u of %u: %s (%d)", unsigned(bytes - left), unsigned(bytes), why, code);
+        }
+        return false;
+    };
+    if (!mp3.open()) return fail("decoder unavailable");
     esp_audio_simple_dec_info_t info{};
     bool started = false;
-    uint32_t left = bytes;
     while (left && current(job)) {
         const size_t n = std::min<size_t>(left, kChunk);
-        if (!reader.read(mp3.input, n, job)) return false;
-        if (sniff && left == bytes && !adhan_mp3_signature(mp3.input, n)) return false;
+        if (!reader.read(mp3.input, n, job)) return fail("read failed");
+        if (sniff && left == bytes && !adhan_mp3_signature(mp3.input, n)) return fail("no MP3 signature");
         left -= n;
         esp_audio_simple_dec_raw_t raw{};
         raw.buffer = mp3.input;
@@ -460,27 +490,37 @@ bool play_mp3(Reader &reader, uint32_t bytes, bool sniff, Output &out, const Job
             frame.len = mp3.capacity;
             const esp_audio_err_t ret = esp_audio_simple_dec_process(mp3.handle, &raw, &frame);
             if (ret == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH) {
-                if (!mp3.grow(frame.needed_size)) return false;
+                if (!mp3.grow(frame.needed_size)) return fail("frame too large", int(frame.needed_size));
                 continue;
             }
-            if (ret != ESP_AUDIO_ERR_OK) return false;
+            if (ret != ESP_AUDIO_ERR_OK) return fail("decode error", int(ret));
             if (frame.decoded_size) {
                 if (!started) {
-                    if (esp_audio_simple_dec_get_info(mp3.handle, &info) != ESP_AUDIO_ERR_OK || !playable(info) ||
-                        late(job) || !out.start(info.sample_rate)) return false;
+                    if (esp_audio_simple_dec_get_info(mp3.handle, &info) != ESP_AUDIO_ERR_OK) return fail("no format");
+                    ESP_LOGI(kTag, "MP3 %u Hz, %u channel(s), %u bit", unsigned(info.sample_rate),
+                             unsigned(info.channel), unsigned(info.bits_per_sample));
+                    if (!playable(info)) return fail("unsupported format");
+                    if (late(job)) return fail("start deadline passed");
+                    if (!out.start(info.sample_rate)) return fail("output unavailable");
                     publish(MediaState::Playing);
                     started = true;
                 }
                 const size_t frames = frame.decoded_size / (2u * info.channel);
-                if (!out.write(reinterpret_cast<const int16_t *>(frame.buffer), frames, info.channel)) return false;
+                if (!out.write(reinterpret_cast<const int16_t *>(frame.buffer), frames, info.channel)) {
+                    return fail("output write failed");
+                }
             }
             stalls = raw.consumed || frame.decoded_size ? 0 : stalls + 1;
-            if (stalls > 4 || raw.consumed > raw.len) return false;
+            if (stalls > 4 || raw.consumed > raw.len) return fail("decoder stalled", int(stalls));
             raw.len -= raw.consumed;
             raw.buffer += raw.consumed;
         }
     }
-    return started && !left && out.drain(job);
+    if (!current(job)) return false;
+    if (!started) return fail("no audio frame");
+    if (!out.drain(job)) return fail("drain failed");
+    ESP_LOGI(kTag, "MP3 finished");
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -660,7 +700,9 @@ bool sync(int slot, const AdhanRecording &rec, const Job &job)
 // Synthesized square-wave chime (~0.32 s at 500 Hz).
 bool chime(Output &out, const Job &job)
 {
-    if (!current(job) || late(job) || !out.start(kWavRate)) return false;
+    if (!current(job) || late(job)) return false;
+    ESP_LOGI(kTag, "Playing the chime");
+    if (!out.start(kWavRate)) return false;
     publish(MediaState::Playing);
     int16_t tone[256];
     for (int i = 0; i < 256; ++i) tone[i] = (i % 32 < 16 ? 1700 : -1700);
@@ -676,6 +718,7 @@ bool play_stored(const AdhanRecording &rec, Output &out, const Job &job)
     if (!adhan_card_path(relative, sizeof(relative), rec, ".mp3")) return false;
     for (int slot = 0; slot < kSlots; ++slot) {
         if (stored_index[slot].load() != adhan_index(&rec)) continue;
+        ESP_LOGI(kTag, "Playing the card copy");
         if (card_play(relative, rec.bytes, stored_card[slot].load(), true, out, job)) return true;
         if (started()) return false;
     }
@@ -685,8 +728,14 @@ bool play_stored(const AdhanRecording &rec, Output &out, const Job &job)
 bool play_stream(const AdhanRecording &rec, Output &out, const Job &job)
 {
     if (!current(job) || late(job) || !station_online()) return false;
+    ESP_LOGI(kTag, "Streaming %u bytes", unsigned(rec.bytes));
     Reader remote;
-    return open_remote(remote, rec, 0, kStreamFloor, job) == 200 && play_mp3(remote, rec.bytes, false, out, job);
+    const int status = open_remote(remote, rec, 0, kStreamFloor, job);
+    if (status != 200) {
+        if (current(job)) ESP_LOGW(kTag, "Stream not opened (%d)", status);
+        return false;
+    }
+    return play_mp3(remote, rec.bytes, false, out, job);
 }
 
 // Prayer alert. Each source either plays to the end, fails before anything
