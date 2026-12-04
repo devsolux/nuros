@@ -200,6 +200,11 @@ void base_snapshot(uint8_t locale, Theme theme, bool twelve)
     fake.remaining = 30 * 60 + 48;
     fake.progress = 713;
     fake.media = {MediaState::Ready, 7948ull << 20, 7311ull << 20};
+    fake.storage.state = SdState::Ready;
+    fake.storage.ready = true;
+    fake.storage.card_bytes = 7969177600ull;  // "8.0 GB"
+    fake.storage.total = fake.media.total;
+    fake.storage.free = fake.media.free;
     fake_networks(true);
 }
 
@@ -223,6 +228,8 @@ void unsupported_card(uint32_t token)
 {
     fake.storage.state = SdState::Error;
     fake.storage.fault = SdFault::NoFilesystem;
+    fake.storage.ready = false;
+    fake.storage.total = fake.storage.free = 0;
     fake.storage.card_token = token;
     fake.storage.card_bytes = 31914983424ull;
     fake.media = {MediaState::Failed, 0, 0};
@@ -243,17 +250,16 @@ void dismiss_storage_dialog()
 }
 
 #ifdef NUROS_BOARD_AUDIO
-// Scrolls the settings body (header, body, keyboard) to its end, then back
-// by `up` pixels so a two-line recording row stays fully visible.
-void scroll_to_end(lv_coord_t up)
+// Scrolls the settings body (header, body, keyboard) to its end.
+void scroll_to_end()
 {
     lv_obj_t *body = lv_obj_get_child(lv_screen_active(), 1);
     lv_obj_update_layout(body);
     lv_obj_scroll_to_y(body, LV_COORD_MAX, LV_ANIM_OFF);
-    lv_obj_scroll_by(body, 0, up, LV_ANIM_OFF);
 }
 
-// AUDIO profile: the notifications page with the Adhan section.
+// AUDIO profile: the settings menu and the notifications page, which starts
+// with the Adhan section.
 int render_audio(const std::string &out)
 {
     const struct {
@@ -293,9 +299,26 @@ int render_audio(const std::string &out)
         run(2);
         editor(ui::Page::Alerts);
         run(2);
-        scroll_to_end(48);
         capture(out, s.name);
     }
+    // Menu: the chosen Adhan and the card status, then a card that is
+    // removed while the menu is open.
+    base_snapshot(0, Theme::Dark, false);
+    std::snprintf(fake.prefs.adhan, sizeof(fake.prefs.adhan), "%s", "mishary-rashid-alafasy-1-kuwait.mp3");
+    run(2);
+    editor(ui::Page::Menu);
+    scroll_to_end();
+    capture(out, "audio-menu");
+    fake.storage = {};
+    fake.media.state = MediaState::NoCard;
+    fake.media.total = fake.media.free = 0;
+    capture(out, "audio-menu-no-card");
+    base_snapshot(7, Theme::Light, false);
+    std::snprintf(fake.prefs.adhan, sizeof(fake.prefs.adhan), "%s", "adhan-fajr-al-haram-al-maki.mp3");
+    run(2);
+    editor(ui::Page::Menu);
+    scroll_to_end();
+    capture(out, "audio-menu-ar");
     return 0;
 }
 #endif

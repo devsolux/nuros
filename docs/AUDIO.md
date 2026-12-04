@@ -19,7 +19,7 @@ Turning on Wi-Fi is the consent for online media. Both media switches default to
 
 ## Choosing an Adhan
 
-On the AUDIO profile, **Settings → Notifications and sound → Adhan** shows two selections, each with its region and download size: the Adhan for Dhuhr, Asr, Maghrib and Isha, and below it the Fajr Adhan (marked *Fajr*). Tap either to open its picker. Choose a region; each entry shows how many recordings it holds. Each row shows the title and the size in MiB, rounded to one decimal. The Arabic interface shows the Arabic title when the release lists one. **Chime only** uses the built-in chime.
+On the AUDIO profile, the settings menu shows the chosen Adhan under **Notifications and sound**. The **Adhan** section at the top of that page shows two selections, each with its region and download size: the Adhan for Dhuhr, Asr, Maghrib and Isha, and below it the Fajr Adhan (marked *Fajr*). Tap either to open its picker. Choose a region; each entry shows how many recordings it holds. Each row shows the title and the size in MiB, rounded to one decimal. The Arabic interface shows the Arabic title when the release lists one. **Chime only** uses the built-in chime.
 
 The Fajr picker opens on **Fajr recordings**, the 16 recordings whose name marks them as a Fajr Adhan; the regions follow, so any recording can be chosen for Fajr. Its first row, **Same as other prayers**, plays the Adhan above at Fajr; if that is the chime, the chime plays. There is no separate chime-only choice for Fajr.
 
@@ -162,7 +162,7 @@ ffmpeg -n -i input-audio -map_metadata -1 -ac 1 -c:a libmp3lame -b:a 96k adhan.m
 ffmpeg -n -i input-audio -map_metadata -1 -fflags +bitexact -flags:a +bitexact -ac 1 -ar 16000 -c:a pcm_s16le adhan.wav
 ```
 
-Mount occurs at startup and a removed card is unmounted automatically. On the reference board, which has no card-detect switch, the device checks the socket every 3 s while no card is mounted, so an inserted card is mounted within a few seconds. **Settings → Device → Rescan card** checks at once, and an alert also checks the socket. [Storage](STORAGE.md) The device reports free and total capacity in MiB. An 8 GB card is a practical starting point. Smaller and larger FAT cards are eligible according to available bytes. The firmware offers to format a card only when it cannot read it (exFAT, NTFS, unformatted or damaged), and only after you confirm on the device. [Format recovery](STORAGE.md#format-recovery)
+Mount occurs at startup and a removed card is unmounted automatically. On the reference board, which has no card-detect switch, the device checks the socket every 3 s while no card is mounted, so an inserted card is mounted within a few seconds. **Settings → Device → Rescan card** checks at once, and an alert also checks the socket. The settings menu shows the card status and size under **Device**. [Storage](STORAGE.md) The device reports free and total capacity in MiB. An 8 GB card is a practical starting point. Smaller and larger FAT cards are eligible according to available bytes. The firmware offers to format a card only when it cannot read it (exFAT, NTFS, unformatted or damaged), and only after you confirm on the device. [Format recovery](STORAGE.md#format-recovery)
 
 ## Decoding and output
 

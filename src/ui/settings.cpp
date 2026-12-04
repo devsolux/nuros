@@ -46,7 +46,7 @@ struct Widgets {
     lv_obj_t *alerts[kAlertCount], *muted, *volume, *stream, *download;
     lv_obj_t *theme, *twelve, *brightness, *idle;
     lv_obj_t *wifi, *ssid, *password;
-    lv_obj_t *media, *network, *time_status;
+    lv_obj_t *media, *network, *time_status, *menu_card, *menu_card_size;
     lv_obj_t *adhan_status, *adhan_progress, *region, *recordings;
     lv_obj_t *chosen_row, *preview_status, *preview_stop;
 } w;
@@ -145,8 +145,9 @@ lv_obj_t *section(lv_obj_t *parent, Text title)
     return label;
 }
 
+// `detail` receives the subtitle label, for rows whose subtitle changes.
 lv_obj_t *list_row(lv_obj_t *parent, const char *icon, const char *title, const char *subtitle,
-                   lv_event_cb_t callback, void *user_data)
+                   lv_event_cb_t callback, void *user_data, lv_obj_t **detail = nullptr)
 {
     lv_obj_t *item = lv_obj_create(parent);
     lv_obj_remove_style_all(item);
@@ -170,9 +171,10 @@ lv_obj_t *list_row(lv_obj_t *parent, const char *icon, const char *title, const 
     lv_obj_set_width(main, lv_pct(100));
     lv_label_set_long_mode(main, LV_LABEL_LONG_MODE_DOTS);
     if (subtitle && *subtitle) {
-        lv_obj_t *detail = text(labels, subtitle, &style_muted);
-        lv_obj_set_width(detail, lv_pct(100));
-        lv_label_set_long_mode(detail, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_t *label = text(labels, subtitle, &style_muted);
+        lv_obj_set_width(label, lv_pct(100));
+        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+        if (detail) *detail = label;
     }
     return item;
 }
@@ -342,6 +344,38 @@ void storage_text(char *out, size_t size)
     media_text(out, size);
 }
 
+const char *recording_title(const AdhanRecording &recording);
+
+// One line for the menu: whether the card can be used, or why not. Returns
+// false while the manager is debouncing or mounting, so the menu keeps the
+// previous line instead of flickering.
+bool card_summary(char *out, size_t size)
+{
+    const StorageInfo &sd = state.storage;
+    Text line = Text::NoCard;
+    switch (sd.state) {
+    case SdState::Ready: line = Text::Ready; break;
+    case SdState::Formatting: line = Text::Formatting; break;
+    case SdState::Error:
+        // Other faults cannot be fixed on the device; the card is unusable.
+        if (sd_can_format(sd.state, sd.fault)) line = storage_fault_text(sd);
+        break;
+    case SdState::Debouncing:
+    case SdState::Mounting: snprintf(out, size, "%s", t(Text::SdCard)); return false;
+    case SdState::NoCard: break;
+    }
+    snprintf(out, size, "%s", t(line));
+    return true;
+}
+
+// Size of the mounted card in its own left-to-right label; empty otherwise.
+void card_size(char *out, size_t size)
+{
+    const StorageInfo &sd = state.storage;
+    if (sd.state == SdState::Ready) storage_size_text(out, size, sd.card_bytes);
+    else out[0] = 0;
+}
+
 // ---------------------------------------------------------------------------
 // Menu
 // ---------------------------------------------------------------------------
@@ -361,8 +395,14 @@ void build_menu(lv_obj_t *body)
     const WifiInfo &wifi = state.wifi;
     const char *network = wifi.state == WifiState::Connected ? wifi.ssid : t(Text::NotConnected);
     const Text themes[] = {Text::ThemeAuto, Text::ThemeDark, Text::ThemeLight};
-    char version[48];
-    snprintf(version, sizeof(version), "%s %s", t(Text::Firmware), esp_app_get_description()->version);
+    char card[96];
+    card_summary(card, sizeof(card));
+    const char *sound = nullptr;
+#ifdef NUROS_BOARD_AUDIO
+    // The recording that plays at the prayer times; the Fajr choice is on the page.
+    const AdhanRecording *adhan = adhan_find(p.adhan);
+    sound = adhan ? recording_title(*adhan) : t(Text::AdhanChime);
+#endif
     struct Item {
         const char *icon;
         Page target;
@@ -374,17 +414,37 @@ void build_menu(lv_obj_t *body)
         {LV_SYMBOL_LOOP, Page::DateTime, time_source_text(state.time_source)},
         {LV_SYMBOL_LIST, Page::Prayer, method_name(p.prayer.calculation_method)},
         {LV_SYMBOL_BARS, Page::Adjustments, nullptr},
-        {LV_SYMBOL_BELL, Page::Alerts, nullptr},
+        {LV_SYMBOL_BELL, Page::Alerts, sound},
         {LV_SYMBOL_IMAGE, Page::Display, t(themes[p.theme < 3 ? p.theme : 0])},
         {LV_SYMBOL_WIFI, Page::Wifi, p.wifi ? network : t(Text::Offline)},
-        {LV_SYMBOL_SETTINGS, Page::Device, version},
+        {LV_SYMBOL_SETTINGS, Page::Device, card},
     };
     lv_obj_set_style_pad_row(body, 8, 0);
     const char *chevron = locale_rtl(draft.prefs.locale) ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT;
     for (const Item &item : items) {
+        const bool device = item.target == Page::Device;
         lv_obj_t *entry = list_row(body, item.icon, t(page_title(item.target)), item.subtitle, open_page,
-                                   reinterpret_cast<void *>(intptr_t(item.target)));
+                                   reinterpret_cast<void *>(intptr_t(item.target)), device ? &w.menu_card : nullptr);
+        if (device) {
+            // Card insertion and removal show here without leaving the menu.
+            char size[24];
+            card_size(size, sizeof(size));
+            w.menu_card_size = text(entry, size, &style_muted);
+            lv_obj_set_style_base_dir(w.menu_card_size, LV_BASE_DIR_LTR, 0);
+            lv_obj_set_hidden(w.menu_card_size, !size[0]);
+        }
         text(entry, chevron, &style_muted);
+    }
+}
+
+void refresh_menu()
+{
+    char buffer[96];
+    if (w.menu_card && card_summary(buffer, sizeof(buffer))) set_text(w.menu_card, buffer);
+    if (w.menu_card_size) {
+        card_size(buffer, sizeof(buffer));
+        set_text(w.menu_card_size, buffer);
+        if (lv_obj_is_hidden(w.menu_card_size) != !buffer[0]) lv_obj_set_hidden(w.menu_card_size, !buffer[0]);
     }
 }
 
@@ -1219,22 +1279,8 @@ void adhan_entry(lv_obj_t *body, const char *title, const char *subtitle, const 
 
 void build_alerts(lv_obj_t *body)
 {
-    section(body, Text::Alerts);
-    for (unsigned i = 0; i < kAlertCount; ++i) {
-        w.alerts[i] = switch_row(body, t(kSlotNames[kAlertSlots[i]]), draft.prefs.alerts & (1u << i));
-    }
 #ifdef NUROS_BOARD_AUDIO
-    section(body, Text::Volume);
-    w.muted = switch_row(body, t(Text::Mute), draft.prefs.muted);
-    w.volume = slider_card(body, Text::Volume, 0, 100, draft.prefs.volume);
-    lv_obj_t *actions = row(body, kGap);
-    lv_obj_t *test = button(actions, t(Text::TestSound), media_action,
-                            reinterpret_cast<void *>(intptr_t(Request::TestSound)), &style_button_secondary);
-    lv_obj_set_flex_grow(test, 1);
-    lv_obj_t *stop = button(actions, t(Text::Stop), media_action, reinterpret_cast<void *>(intptr_t(Request::Stop)),
-                            &style_button_secondary);
-    lv_obj_set_flex_grow(stop, 1);
-
+    // The Adhan comes first: it is what most visitors of this page change.
     section(body, Text::Adhan);
     const AdhanRecording *chosen = adhan_find(draft.prefs.adhan);
     const AdhanRegion *region = chosen ? adhan_region_at(chosen->region) : nullptr;
@@ -1259,7 +1305,24 @@ void build_alerts(lv_obj_t *body)
                                     reinterpret_cast<void *>(intptr_t(Request::Download)), &style_button_secondary);
         lv_obj_set_width(download, lv_pct(100));
     }
+    // Card status next to the choices it decides: stored recordings play from it.
     w.media = wrapped_text(body, "", &style_muted);
+#endif
+    section(body, Text::Alerts);
+    for (unsigned i = 0; i < kAlertCount; ++i) {
+        w.alerts[i] = switch_row(body, t(kSlotNames[kAlertSlots[i]]), draft.prefs.alerts & (1u << i));
+    }
+#ifdef NUROS_BOARD_AUDIO
+    section(body, Text::Volume);
+    w.muted = switch_row(body, t(Text::Mute), draft.prefs.muted);
+    w.volume = slider_card(body, Text::Volume, 0, 100, draft.prefs.volume);
+    lv_obj_t *actions = row(body, kGap);
+    lv_obj_t *test = button(actions, t(Text::TestSound), media_action,
+                            reinterpret_cast<void *>(intptr_t(Request::TestSound)), &style_button_secondary);
+    lv_obj_set_flex_grow(test, 1);
+    lv_obj_t *stop = button(actions, t(Text::Stop), media_action, reinterpret_cast<void *>(intptr_t(Request::Stop)),
+                            &style_button_secondary);
+    lv_obj_set_flex_grow(stop, 1);
 #endif
 }
 
@@ -2057,6 +2120,7 @@ void settings_refresh(Page target)
         set_text(w.preview_status, t(note));
         if (lv_obj_is_hidden(w.preview_stop) == playing) lv_obj_set_hidden(w.preview_stop, !playing);
     }
+    if (target == Page::Menu) refresh_menu();
     if (target == Page::Wifi || target == Page::WifiJoin) refresh_wifi();
     if (target == Page::Location) refresh_location();
     if (target == Page::Summary) refresh_summary();
