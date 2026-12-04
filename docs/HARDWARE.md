@@ -22,7 +22,7 @@ The reference display has a 16-line RGB565 bus and uses the panel's RGB666 comma
 | --- | --- | --- |
 | nuros-unknown | Default for an unidentified capability variant of this board family | Display, touch, SD and visual alerts. GPIO 1/2/40 remain untouched. |
 | nuros-relay | Identified relay board | Same passive shared-pin policy. There are no relay controls or I²S allocations. |
-| nuros-audio | R21–R23 fitted and R25–R27 removed (factory audio board or [converted relay board](#converting-a-relay-board-to-audio)), passive speaker on P7 | Enables one media worker. I²S opens on demand. |
+| nuros-audio | R21–R23 fitted and R25–R27 removed (factory audio board or [converted relay board](#converting-a-relay-board-to-audio)), passive speaker on P7 | Enables one media worker. It configures I²S on GPIO 1, 2 and 40 when it starts and runs the clocks only while sound plays. |
 
 On the reference schematic R21–R23 route signals to the NS4168 amplifier. R25–R27 provide alternate routing to the relay connector. The daughterboard driver polarity is absent from the controller schematic. Assembly variants and software examples disagree on polarity. Both passive profiles leave the pins untouched. External biasing and reset-time behavior require bench qualification. Firmware cannot guarantee relay state before or during initialization. Keep mains loads disconnected. Select AUDIO only with independent evidence of amplifier routing and of speaker impedance, power and pinout for that unit.
 
@@ -71,3 +71,22 @@ Never flash nuros-audio before the links are moved: the I²S clocks would then s
 Moving the links back (R21–R23 removed, R25–R27 fitted) restores a relay board; flash nuros-relay or nuros-unknown before moving them back.
 
 The build assumes 16 MiB flash, QIO at 80 MHz and 8 MiB octal PSRAM at 80 MHz. The boot configuration expects external RAM. No battery-backed calendar RTC appears in the referenced profile. A powered ESP32 RTC timer can retain time across some resets. A cold start therefore needs manual time or SNTP; a warm reset keeps a previously valid clock. The manufacturer's demo sources in the data pack use the same RGB, backlight, touch, microSD (CS 42, MOSI 47, MISO 41, SCK 48) and I²S (BCLK 1, WS 2, DOUT 40) assignments. Memory sizes and the capability variant of a specific unit still need verification on that board. [Clock authority](ARCHITECTURE.md#clock-authority)
+
+## No sound
+
+The output stage gives the firmware no feedback: GPIO 1, 2 and 40 are outputs only, so NurOS cannot detect which links are fitted, whether the amplifier has power or whether a speaker is connected. The serial log (tag `media`) shows how far the sound got. Play a recording, for example with **Test sound**, then read the lines of that playback:
+
+| Log | Meaning | Cause |
+| --- | --- | --- |
+| `MP3 stopped at byte …`, `Stream not opened`, `Connection failed` or `Request refused` | The recording failed before or while it was decoded. | Software or network. The line names the failed step. [Audio](AUDIO.md#decoding-and-output) |
+| `I2S clock`, `I2S enable` or `I2S write` warning, or `I2S output unavailable` | The I²S driver could not run. | Software: driver state or internal memory. |
+| `I2S… NOT routed`, followed by one line per pin | Another function drives an amplifier pin. | Software: GPIO conflict. Each line names the pin, the signal that drives it and the one expected. |
+| `Output off after … ms, peak N of 32767` with N close to 0 | The output ran but carried silence. | Software: the source or the volume. |
+| `I2S… routed`, a peak in the thousands, no warning | The firmware delivered audio to GPIO 1, 2 and 40. | Hardware: check the board as below. |
+
+Tapping **Chime only** in the Adhan picker plays the chime, a 500 Hz tone at 16 kHz that bypasses the decoder. If it is audible but a recording is not, the hardware works and the fault is in software. If neither is audible while the log shows routed pins and a peak, check with power off:
+
+- R21, R22 and R23 measure below 1 Ω, and the R25, R26 and R27 footprints are open. [Check with power off](#check-with-power-off)
+- R24 is fitted. It pulls the amplifier's CTRL input high; without it the amplifier can stay shut down.
+- The speaker plug sits fully in P7, and the speaker measures close to its rated impedance (4 Ω or 8 Ω) when unplugged.
+- Neither speaker wire touches ground or the case. The bridge-tied output must float.

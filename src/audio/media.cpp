@@ -75,6 +75,8 @@ MediaInfo media_info()
 #include "esp_timer.h"
 #include "freertos/queue.h"
 #include "psa/crypto.h"
+#include "soc/gpio_sig_map.h"
+#include "soc/io_mux_reg.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -276,8 +278,46 @@ struct Channel {
     i2s_chan_handle_t handle;
     uint32_t rate;  // Configured sample clock
     bool enabled;
+    bool checked;     // Pin routing logged in full once per boot
+    uint32_t frames;  // Frames written since the channel was enabled
+    int peak;         // Largest absolute sample written since then
 };
 Channel i2s;  // Owned by the media worker
+
+// Reads back which peripheral signal drives each amplifier pin and logs the
+// clocks: in full at the first playback of a boot, and again whenever a pin is
+// not driven by this I2S port through the GPIO matrix, which points to a GPIO
+// conflict. Routed pins with no sound point to the links, the amplifier or the
+// speaker. docs/HARDWARE.md#no-sound
+void check_routing()
+{
+    i2s_chan_info_t chan{};
+    if (i2s_channel_get_info(i2s.handle, &chan) != ESP_OK) return;
+    const bool port0 = chan.id == 0;
+    const struct {
+        gpio_num_t pin;
+        uint32_t signal;
+    } lines[] = {
+        {NUROS_I2S_BCLK, uint32_t(port0 ? I2S0O_BCK_OUT_IDX : I2S1O_BCK_OUT_IDX)},
+        {NUROS_I2S_WS, uint32_t(port0 ? I2S0O_WS_OUT_IDX : I2S1O_WS_OUT_IDX)},
+        {NUROS_I2S_DATA, uint32_t(port0 ? I2S0O_SD_OUT_IDX : I2S1O_SD_OUT_IDX)},
+    };
+    gpio_io_config_t io[3]{};
+    bool routed = true;
+    for (int i = 0; i < 3; ++i) {
+        routed = gpio_get_io_config(lines[i].pin, &io[i]) == ESP_OK && io[i].fun_sel == PIN_FUNC_GPIO && io[i].oe &&
+                 io[i].sig_out == lines[i].signal && routed;
+    }
+    if (routed && i2s.checked) return;
+    i2s.checked = true;
+    const esp_log_level_t level = routed ? ESP_LOG_INFO : ESP_LOG_WARN;
+    ESP_LOG_LEVEL(level, kTag, "I2S%d %s: BCLK %u Hz, MCLK %u Hz, DMA %u B", chan.id, routed ? "routed" : "NOT routed",
+                  unsigned(chan.bclk_hz), unsigned(chan.mclk_hz), unsigned(chan.total_dma_buf_size));
+    for (int i = 0; i < 3; ++i) {
+        ESP_LOG_LEVEL(level, kTag, "GPIO %d: signal %u (expected %u), function %u, output %u", int(lines[i].pin),
+                      unsigned(io[i].sig_out), unsigned(lines[i].signal), unsigned(io[i].fun_sel), unsigned(io[i].oe));
+    }
+}
 
 void log_memory(const char *what)
 {
@@ -322,7 +362,11 @@ struct Output {
     Output &operator=(const Output &) = delete;
     ~Output() { stop(); }
     void stop() {
-        if (i2s.enabled && i2s_channel_disable(i2s.handle) == ESP_OK) i2s.enabled = false;
+        if (!i2s.enabled || i2s_channel_disable(i2s.handle) != ESP_OK) return;
+        i2s.enabled = false;
+        // What reached the amplifier: a peak near 0 means silence was played.
+        ESP_LOGI(kTag, "Output off after %u ms, peak %d of 32767",
+                 unsigned(uint64_t(i2s.frames) * 1000 / (i2s.rate ? i2s.rate : 1)), i2s.peak);
     }
     bool start(uint32_t hz) {
         if (i2s.enabled && i2s.rate == hz) return true;
@@ -346,9 +390,13 @@ struct Output {
             const esp_err_t err = i2s_channel_enable(i2s.handle);
             if (err != ESP_OK) ESP_LOGW(kTag, "I2S enable: %s", esp_err_to_name(err));
             i2s.enabled = err == ESP_OK;
+            i2s.frames = 0;
+            i2s.peak = 0;
         }
-        if (i2s.enabled) ESP_LOGI(kTag, "Output on at %u Hz, volume %u%%", unsigned(hz), gain);
-        return i2s.enabled;
+        if (!i2s.enabled) return false;
+        ESP_LOGI(kTag, "Output on at %u Hz, volume %u%%", unsigned(hz), gain);
+        check_routing();
+        return true;
     }
     // `frames` frames of `channels` interleaved 16-bit samples.
     bool write(const int16_t *pcm, size_t frames, unsigned channels) {
@@ -358,7 +406,9 @@ struct Output {
             const size_t n = std::min<size_t>(frames, 256);
             for (size_t i = 0; i < n; ++i) {
                 const int sample = channels == 2 ? (int(pcm[2 * i]) + int(pcm[2 * i + 1])) / 2 : int(pcm[i]);
-                stereo[2 * i] = stereo[2 * i + 1] = int16_t(sample * scale / 100);
+                const int scaled = sample * scale / 100;
+                stereo[2 * i] = stereo[2 * i + 1] = int16_t(scaled);
+                i2s.peak = std::max(i2s.peak, scaled < 0 ? -scaled : scaled);
             }
             size_t written = 0;
             const esp_err_t err = i2s_channel_write(i2s.handle, stereo, n * 4, &written, 200);
@@ -367,6 +417,7 @@ struct Output {
                          unsigned(n * 4));
                 return false;
             }
+            i2s.frames += uint32_t(n);
             pcm += n * channels;
             frames -= n;
         }

@@ -38,7 +38,7 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - A source that fails after it became audible ends playback. A partly played Adhan is no longer followed by another source or the chime.
 - The home screen shows the SD card icon whenever a card is mounted, on every profile.
 - On boards without a card-detect switch, a card inserted after startup is mounted within about 3 s, without **Rescan card**. Removing a card that could not be read clears its error, and a different card is checked; the same card is not mounted again.
-- The serial log names the source, format and output settings of every playback, and the step at which a silent one stopped.
+- The serial log names the source, format and output settings of every playback, the step at which a silent one stopped, which signal drives each amplifier pin and the loudest sample sent to the amplifier. A troubleshooting table tells software faults from board faults. [No sound](docs/HARDWARE.md#no-sound)
 - A streamed Adhan or preview no longer stays silent when internal memory runs short: the audio output and its DMA buffers are reserved when the media task starts instead of at the first decoded frame, and TLS buffers move to PSRAM.
 - The settings menu shows the chosen Adhan under **Notifications and sound**, and the SD card status and size under **Device**, updated while the menu is open. The Adhan section now comes first on **Notifications and sound**.
 - Preferences schema 3 stores the selected recordings for the Adhan and the Fajr Adhan. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
