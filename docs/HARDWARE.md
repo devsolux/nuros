@@ -22,7 +22,7 @@ The reference display has a 16-line RGB565 bus and uses the panel's RGB666 comma
 | --- | --- | --- |
 | nuros-unknown | Default for an unidentified capability variant of this board family | Display, touch, SD and visual alerts. GPIO 1/2/40 remain untouched. |
 | nuros-relay | Identified relay board | Same passive shared-pin policy. There are no relay controls or I²S allocations. |
-| nuros-audio | R21–R23 fitted and R25–R27 removed (factory audio board or [converted relay board](#converting-a-relay-board-to-audio)), passive speaker on P7 | Enables one media worker. It configures I²S on GPIO 1, 2 and 40 when it starts and runs the clocks only while sound plays. |
+| nuros-audio | R21–R23 fitted and R25–R27 removed (factory audio board or [converted relay board](#converting-a-relay-board-to-audio)) with a passive speaker on P7, or a relay board without its daughterboard and an [I²S amplifier module on H1](#amplifier-module-on-h1) | Enables one media worker. It configures I²S on GPIO 1, 2 and 40 when it starts and runs the clocks only while sound plays. |
 
 On the reference schematic R21–R23 route signals to the NS4168 amplifier. R25–R27 provide alternate routing to the relay connector. The daughterboard driver polarity is absent from the controller schematic. Assembly variants and software examples disagree on polarity. Both passive profiles leave the pins untouched. External biasing and reset-time behavior require bench qualification. Firmware cannot guarantee relay state before or during initialization. Keep mains loads disconnected. Select AUDIO only with independent evidence of amplifier routing and of speaker impedance, power and pinout for that unit.
 
@@ -38,7 +38,7 @@ Relay and audio boards share the same controller board. GPIO 40, 2 and 1 reach e
 
 The nuros-audio profile already uses this assignment. [Pin ownership](../src/board/pins.h) The amplifier's CTRL input is pulled high through R24, so it is always enabled and plays the right channel. NurOS writes the same mono signal to both channels, so no further change is needed.
 
-Never flash nuros-audio before the links are moved: the I²S clocks would then switch the relays.
+Never run nuros-audio while the relay daughterboard sits on H1 and R25–R27 are fitted: the I²S clocks would then switch the relays.
 
 ### Before you start
 
@@ -72,6 +72,37 @@ Moving the links back (R21–R23 removed, R25–R27 fitted) restores a relay boa
 
 The build assumes 16 MiB flash, QIO at 80 MHz and 8 MiB octal PSRAM at 80 MHz. The boot configuration expects external RAM. No battery-backed calendar RTC appears in the referenced profile. A powered ESP32 RTC timer can retain time across some resets. A cold start therefore needs manual time or SNTP; a warm reset keeps a previously valid clock. The manufacturer's demo sources in the data pack use the same RGB, backlight, touch, microSD (CS 42, MOSI 47, MISO 41, SCK 48) and I²S (BCLK 1, WS 2, DOUT 40) assignments. Memory sizes and the capability variant of a specific unit still need verification on that board. [Clock authority](ARCHITECTURE.md#clock-authority)
 
+## Amplifier module on H1
+
+A relay board can play sound without soldering once its daughterboard is removed. In the factory relay fitting (R25–R27 fitted, R21–R23 open), GPIO 40, 2 and 1 reach H1 pins 3, 5 and 7, so an I²S amplifier module wired to H1 receives the signals the on-board NS4168 would get. The NS4168 stays unconnected, and P7 stays silent. nuros-audio needs no change: it sends standard (Philips) I²S at 48 kHz in 32-bit slots with the same mono signal in both, which a MAX98357A accepts (8–96 kHz). [MAX98357A datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX98357A-MAX98357B.pdf) · [Adafruit MAX98357A guide](https://learn.adafruit.com/adafruit-max98357-i2s-class-d-mono-amp/pinouts) · [H1 pinout](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/01-hardware-overview.md)
+
+This setup follows the schematic and the datasheets. It has not yet been verified on a unit.
+
+| Module pin | H1 pin | Signal |
+| --- | --- | --- |
+| VIN | 8 (`5V`) | 5 V supply |
+| GND | 1 or 2 | Ground |
+| DIN | 3 | GPIO 40, serial data |
+| LRC | 5 | GPIO 2, word select |
+| BCLK | 7 | GPIO 1, bit clock |
+| SD, GAIN | Open | Amplifier on, 9 dB gain |
+
+H1 pins 4 and 6 carry the serial console (U0RXD, U0TXD); leave them free.
+
+### Before connecting
+
+- Remove the relay daughterboard. It carries a 110–240 V supply, so disconnect mains first. The module takes its place on H1; never fit both.
+- Disconnect USB and any cell on P6, then check with a multimeter: H1 pins 3, 5 and 7 each measure below 1 Ω to one pad of R25, R26 and R27, and pin 8 shows no short to pin 1 or 2.
+- Common breakouts, including Adafruit's, pull SD up through a resistor, so the amplifier plays both channels mixed while SD is open. A module without that pull-up stays shut down: tie its SD pin to VIN, which selects the left channel. Both channels carry the same signal.
+
+### Speaker and first start
+
+1. Connect a passive 4 Ω or 8 Ω speaker to the module's output terminals; 8 Ω draws less from the 5 V supply. The output is bridge-tied: neither wire may touch ground or the case. A speaker with a JST 1.25 mm plug made for P7 needs an adapter lead or bare wire ends to fit a module's terminal.
+2. Power the board from USB-C only. If it restarts when sound starts, the 5 V supply sags: lower the volume or use a stronger USB power supply.
+3. Under **Settings → Notifications and sound**, set the volume to about 20 % and tap **Test sound**, then raise the volume gradually.
+
+Before refitting the relay daughterboard, flash nuros-relay or nuros-unknown and remove the module.
+
 ## No sound
 
 The output stage gives the firmware no feedback: GPIO 1, 2 and 40 are outputs only, so NurOS cannot detect which links are fitted, whether the amplifier has power or whether a speaker is connected. The serial log (tag `media`) shows how far the sound got. Play a recording, for example with **Test sound**, then read the lines of that playback:
@@ -90,3 +121,5 @@ Tapping **Chime only** in the Adhan picker plays the chime, a 500 Hz tone at 16 
 - R24 is fitted. It pulls the amplifier's CTRL input high; without it the amplifier can stay shut down.
 - The speaker plug sits fully in P7, and the speaker measures close to its rated impedance (4 Ω or 8 Ω) when unplugged.
 - Neither speaker wire touches ground or the case. The bridge-tied output must float.
+
+With an [amplifier module on H1](#amplifier-module-on-h1), the on-board checks above do not apply. Instead, H1 pins 3, 5 and 7 must reach R25, R26 and R27, VIN must read about 5 V with power on, SD must not be pulled to ground, and the speaker must sit on the module's output.
