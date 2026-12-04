@@ -23,6 +23,7 @@ add_executable(nuros_host_tests
     host/test_sd_policy.cpp
     host/test_adhan_catalog.cpp
     host/test_place.cpp
+    host/test_resample.cpp
     ${NUROS_SRC}/prayer/prayer_settings.cpp
     ${NUROS_SRC}/prayer/prayer_calculator.cpp
     ${NUROS_SRC}/prayer/prayer_time.cpp

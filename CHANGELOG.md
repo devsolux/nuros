@@ -42,7 +42,8 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - A streamed Adhan or preview no longer stays silent when internal memory runs short: the audio output and its DMA buffers are reserved when the media task starts instead of at the first decoded frame, and TLS buffers move to PSRAM.
 - The settings menu shows the chosen Adhan under **Notifications and sound**, and the SD card status and size under **Device**, updated while the menu is open. The Adhan section now comes first on **Notifications and sound**.
 - Preferences schema 3 stores the selected recordings for the Adhan and the Fajr Adhan. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
-- The media task stack grows from 10 KiB to 20 KiB, and the I²S DMA ring from 4 KiB to 11.25 KiB, for MP3 decoding and streaming.
+- The media task stack grows from 10 KiB to 20 KiB, and the I²S DMA ring from 4 KiB to 22.5 KiB, for MP3 decoding and streaming.
+- The amplifier always receives standard I²S at 48 kHz in 32-bit slots, the reference format of its datasheet, and every recording is converted to that rate. Recordings at 22.05 and 44.1 kHz sent at their own rate in 16-bit slots were not heard on the reference unit, although the log showed the signal at the pins. [Audio](docs/AUDIO.md#decoding-and-output)
 
 ### Fixed
 
