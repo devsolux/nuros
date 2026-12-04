@@ -43,6 +43,7 @@ struct Widget {
 - Define state and inputs first. Business logic belongs in a platform-independent module with host tests, not in rendering code.
 - Reuse shared services: the controller snapshot for time and schedule, preferences for persistent settings, `tr()` for text and the media service for audio. Do not create a second scheduler, clock or playback path.
 - Request background work through a bounded command; never block in draw, event or timer callbacks.
+- A handler that reads a control's value must run after the control has changed it. A button matrix reports a change on press unless `LV_BUTTONMATRIX_CTRL_CLICK_TRIG` is set, but selects the tapped button only on release; the `segmented()` factory sets that flag.
 - Use theme styles, palette colors and factories instead of local colors and sizes.
 - Put numbers (times, dates, countdowns) in their own left-to-right labels and let flex rows mirror the layout for Arabic. LVGL's bidirectional algorithm misorders digits and separators inside mixed right-to-left labels.
 - Use semantic message keys for every visible string, then run the font coverage check.

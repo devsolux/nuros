@@ -224,7 +224,11 @@ lv_obj_t *segmented(lv_obj_t *parent, const char **map, unsigned selected)
 {
     lv_obj_t *matrix = lv_buttonmatrix_create(parent);
     lv_buttonmatrix_set_map(matrix, map);
-    lv_buttonmatrix_set_button_ctrl_all(matrix, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+    // Without CLICK_TRIG the matrix reports a change on press, before it
+    // checks the tapped button on release, so a handler would read the old
+    // selection.
+    lv_buttonmatrix_set_button_ctrl_all(matrix, lv_buttonmatrix_ctrl_t(LV_BUTTONMATRIX_CTRL_CHECKABLE |
+                                                                       LV_BUTTONMATRIX_CTRL_CLICK_TRIG));
     lv_buttonmatrix_set_one_checked(matrix, true);
     lv_buttonmatrix_set_button_ctrl(matrix, selected, LV_BUTTONMATRIX_CTRL_CHECKED);
     lv_obj_set_size(matrix, lv_pct(100), 60);

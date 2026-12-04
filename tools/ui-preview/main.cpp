@@ -123,6 +123,46 @@ void run(int steps)
     }
 }
 
+// Scripted touch input: a tap is a press and a release on separate timer
+// runs, so widgets see the same event order as on the panel.
+lv_point_t touch_point;
+bool touch_down;
+
+void read_touch(lv_indev_t *, lv_indev_data_t *data)
+{
+    data->point = touch_point;
+    data->state = touch_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+void tap(int32_t x, int32_t y)
+{
+    touch_point = {x, y};
+    touch_down = true;
+    run(1);
+    touch_down = false;
+    run(2);
+}
+
+// Center of an object, or of cell `cell` of `cells` equal columns.
+void tap_object(lv_obj_t *obj, unsigned cell = 0, unsigned cells = 1)
+{
+    lv_obj_update_layout(lv_screen_active());
+    lv_area_t area;
+    lv_obj_get_coords(obj, &area);
+    const int32_t width = lv_area_get_width(&area);
+    tap(area.x1 + width * int32_t(2 * cell + 1) / int32_t(2 * cells), (area.y1 + area.y2) / 2);
+}
+
+lv_obj_t *find_type(lv_obj_t *parent, const lv_obj_class_t *type)
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_count(parent); ++i) {
+        lv_obj_t *child = lv_obj_get_child(parent, int32_t(i));
+        if (lv_obj_check_type(child, type)) return child;
+        if (lv_obj_t *found = find_type(child, type)) return found;
+    }
+    return nullptr;
+}
+
 // ---------------------------------------------------------------------------
 // Scenarios
 // ---------------------------------------------------------------------------
@@ -249,6 +289,36 @@ void dismiss_storage_dialog()
     }
 }
 
+// Taps each theme segment on the Display page, as a user would, and checks
+// the theme that is applied and the one that Save stores. Returns failures.
+int check_theme_taps(const std::string &out)
+{
+    base_snapshot(0, Theme::Light, false);  // 13:21, so Auto means light
+    run(2);
+    editor(ui::Page::Display);
+    const struct {
+        unsigned segment;  // Auto, Dark, Light
+        bool dark;
+    } steps[] = {{1, true}, {0, false}, {1, true}, {2, false}, {1, true}};
+    int failures = 0;
+    for (const auto &step : steps) {
+        tap_object(find_type(lv_screen_active(), &lv_buttonmatrix_class), step.segment, 3);
+        const bool ok = ui::theme_is_dark() == step.dark && ui::draft.prefs.theme == step.segment;
+        std::printf("%s theme tap %u: %s, draft %u\n", ok ? "pass" : "FAIL", step.segment,
+                    ui::theme_is_dark() ? "dark" : "light", unsigned(ui::draft.prefs.theme));
+        failures += !ok;
+        if (step.segment == 2) capture(out, "theme-tap-light");
+    }
+    // Save (last header button) stores Dark and returns to the menu in dark.
+    tap_object(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), -1));
+    run(2);
+    const bool saved = fake.prefs.theme == uint8_t(Theme::Dark) && ui::page == ui::Page::Menu && ui::theme_is_dark();
+    std::printf("%s theme save: stored %u, %s\n", saved ? "pass" : "FAIL", unsigned(fake.prefs.theme),
+                ui::theme_is_dark() ? "dark" : "light");
+    capture(out, "theme-saved-dark");
+    return failures + !saved;
+}
+
 #ifdef NUROS_BOARD_AUDIO
 // Scrolls the settings body (header, body, keyboard) to its end.
 void scroll_to_end()
@@ -335,10 +405,15 @@ int main(int argc, char **argv)
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, buffer, nullptr, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
+    lv_indev_t *touch = lv_indev_create();
+    lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(touch, read_touch);
 
     base_snapshot(0, Theme::Dark, false);
     ui_start();
     run(3);
+    if (check_theme_taps(out)) return 1;
+    ui::go_home();
 #ifdef NUROS_BOARD_AUDIO
     return render_audio(out);
 #endif

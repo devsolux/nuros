@@ -74,6 +74,6 @@ cmake --build build/ui-preview
 ./build/ui-preview/nuros_ui_preview_audio build/ui-preview
 ```
 
-The second binary is built with `NUROS_BOARD_AUDIO`. It renders the notifications page with the volume and Adhan controls in several media states (`audio-alerts-*.png`). The first binary also renders the recording picker (`page-adhan*.png`).
+Before rendering, both binaries tap every theme option on the Display page through a simulated touch input, which delivers press and release like the panel, and check the applied theme and the value that **Save** stores. They print `pass` or `FAIL` for each step and exit with status 1 on a failure. The second binary is built with `NUROS_BOARD_AUDIO`. It renders the notifications page with the volume and Adhan controls in several media states (`audio-alerts-*.png`). The first binary also renders the recording picker (`page-adhan*.png`).
 
 The manually dispatched CI workflow runs these checks and builds all three firmware environments. Firmware build commands and profile selection are in the installation guide. [Installation](INSTALLATION.md) · [CI workflow](../.github/workflows/ci.yml)

@@ -44,6 +44,10 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - Preferences schema 3 stores the selected recordings for the Adhan and the Fajr Adhan. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
 - The media task stack grows from 10 KiB to 20 KiB, and the I²S DMA ring from 4 KiB to 11.25 KiB, for MP3 decoding and streaming.
 
+### Fixed
+
+- Choosing Auto, Dark or Light under **Settings → Display** had no effect: the selection snapped back and **Save** stored the previous theme. The segmented control now reports a choice when the finger is lifted, after the tapped option is selected.
+
 ### Removed
 
 - The build-time **NurOS licensed recording** options (`CONFIG_NUROS_ADHAN_URL`, `CONFIG_NUROS_ADHAN_BYTES`, `CONFIG_NUROS_ADHAN_SHA256`). The recording is now chosen on the device from the embedded catalog.
