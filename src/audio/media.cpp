@@ -68,6 +68,7 @@ MediaInfo media_info()
 #include "driver/i2s_std.h"
 #include "esp_audio_simple_dec.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_mp3_dec.h"
@@ -257,47 +258,80 @@ int open_remote(Reader &r, const AdhanRecording &rec, uint32_t offset, uint32_t 
 // ---------------------------------------------------------------------------
 // Output
 // ---------------------------------------------------------------------------
-// I2S in Philips format. Opened on demand at the source's sample rate; mono
-// content (or a stereo downmix) is scaled by the volume and duplicated into
-// both slots, so the amplifier's channel selection does not matter.
+// I2S in Philips format. The channel and its DMA ring are allocated once,
+// when the media worker starts: internal DMA memory runs short while Wi-Fi
+// and TLS are active, and a ring allocated at the first decoded frame of a
+// stream could fail and leave the Adhan silent. Mono content (or a stereo
+// downmix) is scaled by the volume and duplicated into both slots, so the
+// amplifier's channel selection does not matter.
+struct Channel {
+    i2s_chan_handle_t handle;
+    uint32_t rate;  // Configured sample clock
+    bool enabled;
+};
+Channel i2s;  // Owned by the media worker
+
+void log_memory(const char *what)
+{
+    ESP_LOGW(kTag, "%s; internal heap free %u B, largest DMA block %u B", what,
+             unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
+}
+
+// Creates the disabled channel at `hz`; the clock stops while it is disabled.
+bool open_channel(uint32_t hz)
+{
+    if (i2s.handle) return true;
+    i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+    chan.auto_clear_after_cb = true;
+    chan.dma_desc_num = kDmaDescriptors;
+    chan.dma_frame_num = kDmaFrames;
+    i2s_chan_handle_t handle = nullptr;
+    if (i2s_new_channel(&chan, &handle, nullptr) != ESP_OK) return false;
+    i2s_std_config_t std_config{};
+    std_config.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(hz);
+    std_config.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    std_config.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+    std_config.gpio_cfg.bclk = NUROS_I2S_BCLK;
+    std_config.gpio_cfg.ws = NUROS_I2S_WS;
+    std_config.gpio_cfg.dout = NUROS_I2S_DATA;
+    std_config.gpio_cfg.din = I2S_GPIO_UNUSED;
+    if (i2s_channel_init_std_mode(handle, &std_config) != ESP_OK) {
+        i2s_del_channel(handle);
+        return false;
+    }
+    i2s.handle = handle;
+    i2s.rate = hz;
+    return true;
+}
+
+// One playback on the shared channel: enabled at the source's sample rate
+// on the first frame, disabled again when the playback ends.
 struct Output {
-    i2s_chan_handle_t tx{};
-    uint32_t rate{};
-    bool enabled{};
     unsigned gain;  // Percent
     explicit Output(unsigned percent) : gain(std::min(percent, 100u)) {}
     Output(const Output &) = delete;
     Output &operator=(const Output &) = delete;
-    ~Output() {
-        if (enabled) i2s_channel_disable(tx);
-        if (tx) i2s_del_channel(tx);
+    ~Output() { stop(); }
+    void stop() {
+        if (i2s.enabled && i2s_channel_disable(i2s.handle) == ESP_OK) i2s.enabled = false;
     }
     bool start(uint32_t hz) {
-        if (enabled && rate == hz) return true;
-        if (!tx) {
-            i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
-            chan.auto_clear_after_cb = true;
-            chan.dma_desc_num = kDmaDescriptors;
-            chan.dma_frame_num = kDmaFrames;
-            if (i2s_new_channel(&chan, &tx, nullptr) != ESP_OK) return false;
-            i2s_std_config_t std_config{};
-            std_config.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(hz);
-            std_config.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
-            std_config.gpio_cfg.mclk = I2S_GPIO_UNUSED;
-            std_config.gpio_cfg.bclk = NUROS_I2S_BCLK;
-            std_config.gpio_cfg.ws = NUROS_I2S_WS;
-            std_config.gpio_cfg.dout = NUROS_I2S_DATA;
-            std_config.gpio_cfg.din = I2S_GPIO_UNUSED;
-            if (i2s_channel_init_std_mode(tx, &std_config) != ESP_OK) return false;
-        } else {
-            if (enabled && i2s_channel_disable(tx) != ESP_OK) return false;
-            enabled = false;
-            i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(hz);
-            if (i2s_channel_reconfig_std_clock(tx, &clk) != ESP_OK) return false;
+        if (i2s.enabled && i2s.rate == hz) return true;
+        if (!i2s.handle && !open_channel(hz)) {
+            // The startup allocation failed; this retry failed too.
+            log_memory("I2S output unavailable");
+            return false;
         }
-        rate = hz;
-        enabled = i2s_channel_enable(tx) == ESP_OK;
-        return enabled;
+        if (i2s.rate != hz) {
+            stop();
+            if (i2s.enabled) return false;
+            i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(hz);
+            if (i2s_channel_reconfig_std_clock(i2s.handle, &clk) != ESP_OK) return false;
+            i2s.rate = hz;
+        }
+        if (!i2s.enabled) i2s.enabled = i2s_channel_enable(i2s.handle) == ESP_OK;
+        return i2s.enabled;
     }
     // `frames` frames of `channels` interleaved 16-bit samples.
     bool write(const int16_t *pcm, size_t frames, unsigned channels) {
@@ -310,14 +344,14 @@ struct Output {
                 stereo[2 * i] = stereo[2 * i + 1] = int16_t(sample * scale / 100);
             }
             size_t written = 0;
-            if (i2s_channel_write(tx, stereo, n * 4, &written, 200) != ESP_OK || written != n * 4) return false;
+            if (i2s_channel_write(i2s.handle, stereo, n * 4, &written, 200) != ESP_OK || written != n * 4) return false;
             pcm += n * channels;
             frames -= n;
         }
         return true;
     }
     // Pushes silence through the DMA ring so the last samples are heard
-    // before the channel is dropped.
+    // before the channel stops.
     bool drain(const Job &job) {
         int16_t silence[256]{};
         for (uint32_t sent = 0; sent < kDmaDescriptors * kDmaFrames + 256 && current(job); sent += 256) {
@@ -697,6 +731,8 @@ bool preview(const Job &job)
 
 void worker(void *)
 {
+    // Reserve the output before any download or stream takes internal memory.
+    if (!open_channel(kWavRate)) log_memory("I2S output not allocated at start");
     Job job{};
     unsigned failures = 0;  // Consecutive failed downloads since the last trigger
     int64_t retry_at = 0;   // Next automatic download attempt, or 0

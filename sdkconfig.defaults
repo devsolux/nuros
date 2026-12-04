@@ -23,6 +23,9 @@ CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 
 # Networking and storage
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+# TLS buffers and session state in PSRAM: internal RAM stays free for DMA
+# (display bounce buffers, SD and I2S) while Wi-Fi and HTTPS run.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_ESP_WIFI_NVS_ENABLED=n
 CONFIG_FATFS_LFN_HEAP=y
 # The card-detect ISR disables its own interrupt; keep that call IRAM-safe.

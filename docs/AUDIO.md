@@ -166,7 +166,7 @@ Mount occurs at startup and a removed card is unmounted automatically. On the re
 
 ## Decoding and output
 
-Espressif's `esp_audio_codec` simple decoder decodes MP3 on the media task. It needs about 28 KB of heap for its state, plus a 2 KiB input buffer and a PCM buffer of one frame that grows to at most 16 KiB. I²S starts at the stream's sample rate on the first decoded frame. Stereo is downmixed to mono, scaled by the volume and written to both slots. Decoder, buffer and stack budgets are listed in the architecture document. [Resource budgets](ARCHITECTURE.md#proposed-resource-budgets)
+Espressif's `esp_audio_codec` simple decoder decodes MP3 on the media task. It needs about 28 KB of heap for its state, plus a 2 KiB input buffer and a PCM buffer of one frame that grows to at most 16 KiB. The I²S channel and its 11,520 B DMA ring are allocated once, when the media task starts, so a download or a TLS connection cannot take that internal memory first. Playback sets the clock to the source's sample rate on the first decoded frame and stops it when playback ends. If the startup allocation failed, each playback tries again and logs the free internal heap and the largest DMA block when it fails. Stereo is downmixed to mono, scaled by the volume and written to both slots. Decoder, buffer and stack budgets are listed in the architecture document. [Resource budgets](ARCHITECTURE.md#proposed-resource-budgets)
 
 ## Maintaining the catalog
 
