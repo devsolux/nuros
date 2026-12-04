@@ -162,7 +162,7 @@ ffmpeg -n -i input-audio -map_metadata -1 -ac 1 -c:a libmp3lame -b:a 96k adhan.m
 ffmpeg -n -i input-audio -map_metadata -1 -fflags +bitexact -flags:a +bitexact -ac 1 -ar 16000 -c:a pcm_s16le adhan.wav
 ```
 
-Mount occurs at startup and a removed card is unmounted automatically. On the reference board, which has no card-detect switch, use **Settings → Sound and storage → Rescan card** after inserting a card; an alert also checks the socket. [Storage](STORAGE.md) The device reports free and total capacity in MiB. An 8 GB card is a practical starting point. Smaller and larger FAT cards are eligible according to available bytes. The firmware offers to format a card only when it cannot read it (exFAT, NTFS, unformatted or damaged), and only after you confirm on the device. [Format recovery](STORAGE.md#format-recovery)
+Mount occurs at startup and a removed card is unmounted automatically. On the reference board, which has no card-detect switch, the device checks the socket every 3 s while no card is mounted, so an inserted card is mounted within a few seconds. **Settings → Device → Rescan card** checks at once, and an alert also checks the socket. [Storage](STORAGE.md) The device reports free and total capacity in MiB. An 8 GB card is a practical starting point. Smaller and larger FAT cards are eligible according to available bytes. The firmware offers to format a card only when it cannot read it (exFAT, NTFS, unformatted or damaged), and only after you confirm on the device. [Format recovery](STORAGE.md#format-recovery)
 
 ## Decoding and output
 

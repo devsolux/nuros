@@ -37,6 +37,7 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - A new device has recordings selected: Mishary Rashid Alafasy 1 — Kuwait for Dhuhr through Isha and Mishary Rashid Alafasy 3 — Fajr Kuwait for Fajr. **Chime only** remains in the picker.
 - A source that fails after it became audible ends playback. A partly played Adhan is no longer followed by another source or the chime.
 - The home screen shows the SD card icon whenever a card is mounted, on every profile.
+- On boards without a card-detect switch, a card inserted after startup is mounted within about 3 s, without **Rescan card**. Removing a card that could not be read clears its error, and a different card is checked; the same card is not mounted again.
 - Preferences schema 3 stores the selected recordings for the Adhan and the Fajr Adhan. Settings saved by earlier builds are rejected, and the device starts first-run setup again.
 - The media task stack grows from 10 KiB to 20 KiB, and the I²S DMA ring from 4 KiB to 11.25 KiB, for MP3 decoding and streaming.
 

@@ -30,6 +30,7 @@ enum class SdTrigger : uint8_t {
     Edge,    // Debounced card-detect interrupt
     Rescan,  // Explicit user or service request
     Probe,   // Periodic check without card detect, or a failed I/O operation
+    Poll,    // Periodic insertion check without card detect, while not mounted
 };
 
 enum class SdAction : uint8_t {
@@ -39,6 +40,7 @@ enum class SdAction : uint8_t {
     Probe,    // Send CMD13, then ask sd_after_probe()
     Remount,  // Unmount, then mount (card was swapped or lost its session)
     Clear,    // Error -> NoCard after a removal; nothing is mounted
+    Check,    // Initialize the card without reporting, then ask sd_after_check()
 };
 
 enum class SdMountResult : uint8_t {
@@ -75,6 +77,12 @@ struct StorageInfo {
 // `stable` is NoCard, Ready or Error. `present` is the debounced card-detect
 // level; callers without a card-detect line pass true.
 SdAction sd_next_action(SdState stable, SdTrigger trigger, bool present, bool detect_line);
+
+// Follow-up of an SdAction::Check. `init` is the result of the quiet card
+// initialization. `identified` tells whether the card that failed to mount
+// is known by its CID, and `same_card` whether the initialized card is that
+// one. Returns None, Mount or Clear.
+SdAction sd_after_check(SdState stable, SdMountResult init, bool identified, bool same_card);
 
 // Follow-up of an SdAction::Probe. Returns None, Remount or Unmount.
 SdAction sd_after_probe(SdTrigger trigger, bool responded);

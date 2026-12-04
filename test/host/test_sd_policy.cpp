@@ -10,6 +10,10 @@ namespace {
 struct Card {
     bool responds = true;  // CMD13 answer of an initialized card
     SdMountResult mount = SdMountResult::Mounted;
+    // Quiet initialization of a periodic check without card detect.
+    SdMountResult init = SdMountResult::Mounted;
+    bool identified = true;  // The failed card's CID is known
+    bool same = false;       // The answering card is the failed one
 };
 
 // Executes decisions the way the storage manager task does and returns the
@@ -29,6 +33,12 @@ SdOutcome settle(SdState stable, SdTrigger trigger, bool present, bool detect, c
         default: return sd_after_unmount(trigger, present, detect);
         }
     case SdAction::Remount: return sd_after_mount(card.mount, detect);
+    case SdAction::Check:
+        switch (sd_after_check(stable, card.init, card.identified, card.same)) {
+        case SdAction::Mount: return sd_after_mount(card.mount, detect);
+        case SdAction::Clear: return {SdState::NoCard, SdFault::None};
+        default: return now;
+        }
     }
     return now;
 }
@@ -118,6 +128,51 @@ TEST_CASE(sd_rescan_without_card_detect)
     empty.responds = false;
     empty.mount = SdMountResult::CardFailed;
     CHECK(settle(SdState::Ready, SdTrigger::Rescan, true, false, empty).state == SdState::NoCard);
+}
+
+TEST_CASE(sd_poll_mounts_a_card_inserted_after_boot)
+{
+    // Without card detect, the periodic check mounts a card once it answers.
+    CHECK(sd_next_action(SdState::NoCard, SdTrigger::Poll, true, false) == SdAction::Check);
+    Card empty{};
+    empty.init = SdMountResult::CardFailed;
+    CHECK(settle(SdState::NoCard, SdTrigger::Poll, true, false, empty).state == SdState::NoCard);
+    Card busy{};
+    busy.init = SdMountResult::Busy;
+    CHECK(settle(SdState::NoCard, SdTrigger::Poll, true, false, busy).state == SdState::NoCard);
+    Card inserted{};
+    CHECK(settle(SdState::NoCard, SdTrigger::Poll, true, false, inserted).state == SdState::Ready);
+    Card unformatted{};
+    unformatted.mount = SdMountResult::NoFilesystem;
+    const SdOutcome offer = settle(SdState::NoCard, SdTrigger::Poll, true, false, unformatted);
+    CHECK(offer.state == SdState::Error && offer.fault == SdFault::NoFilesystem);
+    // A mounted card is left to the status probe; card detect needs no polling.
+    CHECK(sd_next_action(SdState::Ready, SdTrigger::Poll, true, false) == SdAction::None);
+    CHECK(sd_next_action(SdState::NoCard, SdTrigger::Poll, true, true) == SdAction::None);
+    CHECK(sd_next_action(SdState::Error, SdTrigger::Poll, true, true) == SdAction::None);
+    CHECK(sd_after_check(SdState::Ready, SdMountResult::Mounted, true, false) == SdAction::None);
+}
+
+TEST_CASE(sd_poll_in_error_never_retries_the_same_card)
+{
+    CHECK(sd_next_action(SdState::Error, SdTrigger::Poll, true, false) == SdAction::Check);
+    // Removal clears the error.
+    Card removed{};
+    removed.init = SdMountResult::CardFailed;
+    CHECK(settle(SdState::Error, SdTrigger::Poll, true, false, removed).state == SdState::NoCard);
+    // The same unreadable card keeps its error and is not mounted again.
+    Card same{};
+    same.same = true;
+    same.mount = SdMountResult::NoFilesystem;
+    CHECK(sd_after_check(SdState::Error, SdMountResult::Mounted, true, true) == SdAction::None);
+    CHECK(settle(SdState::Error, SdTrigger::Poll, true, false, same).state == SdState::Error);
+    // A card that cannot be compared, or an inconclusive check, also keeps it.
+    CHECK(sd_after_check(SdState::Error, SdMountResult::Mounted, false, false) == SdAction::None);
+    CHECK(sd_after_check(SdState::Error, SdMountResult::Busy, true, false) == SdAction::None);
+    CHECK(sd_after_check(SdState::Error, SdMountResult::NoMemory, true, false) == SdAction::None);
+    // A different card is evaluated.
+    Card swapped{};
+    CHECK(settle(SdState::Error, SdTrigger::Poll, true, false, swapped).state == SdState::Ready);
 }
 
 TEST_CASE(sd_notices_follow_stable_transitions)

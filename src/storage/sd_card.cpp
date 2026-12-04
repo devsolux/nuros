@@ -37,6 +37,7 @@ constexpr TickType_t kProbeBusWait = pdMS_TO_TICKS(100);
 constexpr TickType_t kDrainWait = pdMS_TO_TICKS(2000);
 constexpr TickType_t kDebounce = pdMS_TO_TICKS(CONFIG_NUROS_SD_DEBOUNCE_MS);
 constexpr TickType_t kProbeInterval = pdMS_TO_TICKS(CONFIG_NUROS_SD_PROBE_INTERVAL_MS);
+constexpr TickType_t kInsertPoll = pdMS_TO_TICKS(CONFIG_NUROS_SD_INSERT_POLL_MS);
 constexpr TickType_t kDetectPoll = pdMS_TO_TICKS(250);
 
 // Request bits accumulated in `requests`; each request also gives the task
@@ -80,6 +81,7 @@ bool registered;        // Diskio and VFS registered for kStorageRoot
 bool unmount_pending;   // Volume revoked, waiting for the last lease
 bool mount_refused;     // A mount was refused while unmount_pending
 bool detect_polled;     // Card-detect interrupt unavailable; sample instead
+esp_err_t init_error;   // Latest card initialization result, for quiet checks
 // Identity of the card whose FAT volume failed to mount; a format request
 // is executed only for this physical card.
 sdmmc_cid_t failed_cid;
@@ -252,6 +254,10 @@ void reset_interface()
         // and it is bounded by the SDSPI timeouts.
         while (!board_spi_bus_take(kInitBusWait)) ESP_LOGW(kTag, "Waiting for the bus to reset the card");
         sdmmc_card_deinit(&card);
+        // Releases the output reservation that sdspi_host_init_device() took,
+        // so neither the removal nor the next initialization reports a GPIO
+        // conflict. SDSPI drives CS as a plain GPIO; the pull-up keeps it high.
+        gpio_reset_pin(NUROS_SD_CS);
         sdspi_host_remove_device(device);
         device_attached = false;
         park_cs(1);
@@ -325,7 +331,9 @@ void set_drive()
     drive[2] = 0;
 }
 
-SdMountResult init_card()
+// `quiet` is for periodic checks: a socket that does not answer is the normal
+// case there, and any other failure is logged only when it changes.
+SdMountResult init_card(bool quiet = false)
 {
     Bus bus(kInitBusWait);
     if (!bus) return SdMountResult::Busy;
@@ -342,8 +350,12 @@ SdMountResult init_card()
     host.max_freq_khz = kCardKhz;
     memset(&card, 0, sizeof(card));
     err = sdmmc_card_init(&host, &card);
+    const esp_err_t previous = init_error;
+    init_error = err;
     if (err != ESP_OK) {
-        ESP_LOGW(kTag, "Card initialization: %s", esp_err_to_name(err));
+        if (!quiet || (err != ESP_ERR_TIMEOUT && err != previous)) {
+            ESP_LOGW(kTag, "Card initialization: %s", esp_err_to_name(err));
+        }
         return SdMountResult::CardFailed;
     }
     return SdMountResult::Mounted;
@@ -370,18 +382,22 @@ void release_volume()
     unmount_pending = false;
 }
 
-SdMountResult mount()
+// `initialized`: a quiet check has already initialized the card.
+SdMountResult mount(bool initialized)
 {
-    if (unmount_pending) {
-        if (!drain()) {
-            // Retried once when the last lease goes, see finish_deferred_unmount().
-            mount_refused = true;
-            return SdMountResult::Busy;
+    SdMountResult result = SdMountResult::Mounted;
+    if (!initialized) {
+        if (unmount_pending) {
+            if (!drain()) {
+                // Retried once when the last lease goes, see finish_deferred_unmount().
+                mount_refused = true;
+                return SdMountResult::Busy;
+            }
+            release_volume();
         }
-        release_volume();
+        supply(true);
+        result = init_card();
     }
-    supply(true);
-    SdMountResult result = init_card();
     if (result == SdMountResult::Mounted && kDetect && !card_present()) result = SdMountResult::Absent;
     if (result == SdMountResult::Mounted && ff_diskio_get_drive(&pdrv) != ESP_OK) result = SdMountResult::NoMemory;
     if (result != SdMountResult::Mounted) {
@@ -493,13 +509,34 @@ void refresh_capacity()
 
 // Every evaluation of the card in the socket gets a new token, so a format
 // confirmed for an earlier evaluation is rejected.
-void evaluate_card()
+void evaluate_card(bool initialized = false)
 {
     portENTER_CRITICAL(&lock);
     info.state = SdState::Mounting;
     ++info.card_token;
     portEXIT_CRITICAL(&lock);
-    settle(sd_after_mount(mount(), kDetect));
+    settle(sd_after_mount(mount(initialized), kDetect));
+}
+
+// Periodic check without card detect while nothing is mounted. The card is
+// initialized without publishing Mounting, so an empty socket changes
+// neither the state nor the card token; a card that answers is evaluated.
+void check_socket()
+{
+    // A revoked volume is still registered; the next check after the last
+    // lease is released mounts the card.
+    if (unmount_pending) return;
+    supply(true);
+    const SdMountResult init = init_card(true);
+    const bool same = init == SdMountResult::Mounted && failed_cid_valid &&
+                      memcmp(&card.cid, &failed_cid, sizeof(card.cid)) == 0;
+    const SdAction action = sd_after_check(stable, init, failed_cid_valid, same);
+    if (action == SdAction::Mount) {
+        evaluate_card(true);
+        return;
+    }
+    reset_interface();
+    if (action == SdAction::Clear) settle({SdState::NoCard, SdFault::None});
 }
 
 // Data-area alignment for f_mkfs in sectors: the card's allocation unit
@@ -594,6 +631,9 @@ void handle(SdTrigger trigger, bool present)
         unmount();
         settle(sd_after_unmount(trigger, present, kDetect));
         return;
+    case SdAction::Check:
+        check_socket();
+        return;
     case SdAction::Remount:
         unmount();
         settle({SdState::NoCard, SdFault::None});
@@ -621,6 +661,7 @@ void run(void *)
         if (requests.load()) xEventGroupClearBits(group, kIdleBit);
         TickType_t wait = portMAX_DELAY;
         if (!kDetect && kProbeInterval && stable == SdState::Ready) wait = kProbeInterval;
+        if (!kDetect && kInsertPoll && stable != SdState::Ready) wait = kInsertPoll;
         if (detect_polled) wait = kDetectPoll;
         const uint32_t woken = ulTaskNotifyTake(pdTRUE, wait);
         const uint32_t bits = requests.exchange(0);
@@ -641,6 +682,8 @@ void run(void *)
             handle(SdTrigger::Rescan, true);
         } else if ((bits & kProbe) || (!woken && !kDetect && stable == SdState::Ready)) {
             handle(SdTrigger::Probe, true);
+        } else if (!woken && !kDetect) {
+            handle(SdTrigger::Poll, true);
         }
         if (bits & kFormat) handle_format(format_token.load());
         if (bits & kCapacity) refresh_capacity();

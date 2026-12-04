@@ -9,9 +9,12 @@ SdAction sd_next_action(SdState stable, SdTrigger trigger, bool present, bool de
     case SdState::NoCard:
         // A probe has nothing to check; a rescan or edge mounts a present card.
         if (trigger == SdTrigger::Probe) return SdAction::None;
+        // Without card detect, an insertion shows only when a card answers.
+        if (trigger == SdTrigger::Poll) return detect_line ? SdAction::None : SdAction::Check;
         return present ? SdAction::Mount : SdAction::None;
     case SdState::Ready:
         if (!present) return SdAction::Unmount;
+        if (trigger == SdTrigger::Poll) return SdAction::None;  // Probes cover a mounted card
         // Present after an edge: contact bounce, or a swap faster than the
         // debounce interval. CMD13 tells them apart, because a newly inserted
         // card has not been initialized for SPI mode and does not respond.
@@ -20,8 +23,33 @@ SdAction sd_next_action(SdState stable, SdTrigger trigger, bool present, bool de
     case SdState::Error:
         if (!present) return SdAction::Clear;
         // No automatic retry: only an explicit request or a physical
-        // removal followed by insertion starts another attempt.
+        // removal followed by insertion starts another attempt. Without card
+        // detect, a periodic check tells removal and a swap from the same card.
+        if (trigger == SdTrigger::Poll) return detect_line ? SdAction::None : SdAction::Check;
         return trigger == SdTrigger::Rescan ? SdAction::Mount : SdAction::None;
+    case SdState::Debouncing:
+    case SdState::Mounting:
+    case SdState::Formatting:
+        break;
+    }
+    return SdAction::None;
+}
+
+SdAction sd_after_check(SdState stable, SdMountResult init, bool identified, bool same_card)
+{
+    switch (stable) {
+    case SdState::NoCard:
+        // An empty socket does not answer; a busy bus is tried again later.
+        return init == SdMountResult::Mounted ? SdAction::Mount : SdAction::None;
+    case SdState::Error:
+        // Without card detect, an unresponsive socket reads as empty, as in
+        // sd_after_mount(). A different card is evaluated on its own merits;
+        // the same card, or one that cannot be compared, keeps its error, so
+        // a defective card is never mounted again by the periodic check.
+        if (init == SdMountResult::CardFailed) return SdAction::Clear;
+        if (init == SdMountResult::Mounted && identified && !same_card) return SdAction::Mount;
+        return SdAction::None;
+    case SdState::Ready:
     case SdState::Debouncing:
     case SdState::Mounting:
     case SdState::Formatting:

@@ -39,6 +39,17 @@ config NUROS_SD_PROBE_INTERVAL_MS
         command (CMD13) at this interval while a volume is mounted, so that a
         removed card is unmounted. A failed file operation triggers a probe
         immediately.
+config NUROS_SD_INSERT_POLL_MS
+    int "Insertion check interval without card detect (ms, 0 disables)"
+    range 0 60000
+    default 3000
+    help
+        Without a card-detect line, the storage manager tries to initialize
+        the card at this interval while nothing is mounted, so that a card
+        inserted after boot is mounted without a rescan. An empty socket
+        does not answer and is not reported. A card whose volume could not
+        be mounted is identified by its CID: removal clears the error and a
+        different card is evaluated, but the same card is not mounted again.
 endmenu
 menu "NurOS location detection"
 config NUROS_LOCATE
