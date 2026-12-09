@@ -28,7 +28,7 @@ On the reference schematic R21–R23 route signals to the NS4168 amplifier. R25�
 
 ## Converting a relay board to audio
 
-Relay and audio boards share the same controller board. GPIO 40, 2 and 1 reach either the relay header H1 or the NS4168 amplifier (U4) through 0 Ω links, and the variant is only a matter of which links are fitted. The amplifier, its supply and the `Speak` connector (P7) are already on a relay board, so moving three links makes it an audio board without an extra audio module. Only a passive speaker is needed. [Reference pinout](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/02-pinout.md) · [Hardware overview](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/01-hardware-overview.md)
+Relay and audio boards share the same controller board. GPIO 40, 2 and 1 reach either the relay header H1 or the NS4168 amplifier (U4) through 0 Ω links, and the variant is only a matter of which links are fitted. The amplifier, its supply and the `Speak` connector (P7) are already on a relay board, so moving three links makes it an audio board without an extra audio module. Only a passive speaker is needed. Until the links are moved, a speaker on P7 stays silent: in the factory relay fitting the amplifier's inputs are not connected to the ESP32, and no firmware or profile setting can change that. [Reference pinout](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/02-pinout.md) · [Hardware overview](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/01-hardware-overview.md)
 
 | GPIO | Relay link (remove) | Relay on H1 | Audio link (fit) | NS4168 input |
 | --- | --- | --- | --- | --- |
@@ -48,7 +48,7 @@ Never run nuros-audio while the relay daughterboard sits on H1 and R25–R27 are
 
 ### Rework
 
-1. Find R21–R23 (empty pads) and R25–R27 (fitted 0 Ω parts) by their silkscreen designators. Compare with sheet 2 of the vendor schematic.
+1. Find R21–R23 (empty pads) and R25–R27 (fitted 0 Ω parts) by their silkscreen designators. On the V1.0 board in the [reference photo](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/images/esp32-4848S040C-back.jpg) they form two columns to the right of the amplifier U4 (marked NS4168, beside P7): R21, R23 and R22 on the left, empty, next to R25, R27 and R26 on the right, marked `0`. Each link therefore moves one footprint to the left within its row: R25 to R21, R27 to R23 and R26 to R22. Other board revisions may differ, so compare with sheet 2 of the vendor schematic.
 2. Remove R25, R26 and R27. All three must go: a pin with both links fitted drives its relay and the amplifier together.
 3. Fit 0 Ω parts on R21, R22 and R23. The three removed parts can be reused. A solder bridge across each footprint also works but is harder to inspect.
 4. Remove flux residue and check under magnification for bridges to neighbouring pads.
@@ -62,7 +62,7 @@ Never run nuros-audio while the relay daughterboard sits on H1 and R25–R27 are
 
 ### Speaker and first start
 
-1. Connect a passive speaker to P7 (JST 1.25 mm, 2 pins). Use a 4 Ω or 8 Ω speaker within the NS4168 datasheet ratings; 8 Ω draws less current. The output is bridge-tied: neither wire may touch ground, the case or another device's input. [NS4168 datasheet](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/tree/main/docs/datasheets)
+1. Connect a passive speaker to P7 (JST 1.25 mm, 2 pins). P7 is marked `speak` and sits directly below the microSD slot. P6 (`BAT`, beside H1) takes the same plug: never connect a speaker there. A 2.0 mm plug (JST PH) does not fit P7; do not force it, but fit a 1.25 mm plug or use an adapter lead. Use a 4 Ω or 8 Ω speaker within the NS4168 datasheet ratings (2.5 W into 4 Ω at 5 V, less into 8 Ω); 8 Ω draws less current, and a speaker rated 2 W at 8 Ω is within these limits. The output is bridge-tied: neither wire may touch ground, the case or another device's input. [NS4168 datasheet](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/tree/main/docs/datasheets)
 2. Leave the relay outputs disconnected. If the daughterboard stays fitted for its supply, the ESP32 no longer drives its relay inputs, and their resting state is unknown.
 3. Power the board from USB-C only and upload nuros-audio. The boot log must report the AUDIO profile.
 4. Under **Settings → Notifications and sound**, set the volume to about 20 % and tap **Test sound**. Without Wi-Fi or a card copy, the chime plays. Then raise the volume gradually.
@@ -104,6 +104,8 @@ H1 pins 4 and 6 carry the serial console (U0RXD, U0TXD); leave them free.
 Before refitting the relay daughterboard, flash nuros-relay or nuros-unknown and remove the module.
 
 ## No sound
+
+A speaker on P7 of a board still in the factory relay fitting (R25–R27 fitted, R21–R23 empty) is always silent, whatever the log shows: [convert the board](#converting-a-relay-board-to-audio) first.
 
 The output stage gives the firmware no feedback: GPIO 1, 2 and 40 are outputs only, so NurOS cannot detect which links are fitted, whether the amplifier has power or whether a speaker is connected. The serial log (tag `media`) shows how far the sound got. Play a recording, for example with **Test sound**, then read the lines of that playback:
 

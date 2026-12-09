@@ -27,7 +27,7 @@ All notable changes to NurOS are documented here. The project follows [Semantic 
 - Manufacturer-verified 16 MHz panel timing and GT911 touch detection at either I²C address.
 - Host unit tests for calculation, civil time, scheduling and localization, and a host UI preview renderer.
 - microSD hot-swap storage manager on all profiles: optional debounced card-detect interrupt, removal probes on boards without a switch, gated I/O that fails fast on removal, file leases with deferred unmount, a shared SPI bus mutex with an explicit panel handoff, and `NUROS_STORAGE_EVENT` notifications.
-- Procedure for converting a relay board to the audio variant by moving the 0 Ω links R25–R27 to R21–R23, with checks and a first-start test. [Hardware](docs/HARDWARE.md#converting-a-relay-board-to-audio)
+- Procedure for converting a relay board to the audio variant by moving the 0 Ω links R25–R27 to R21–R23, with the location of the links and of the speaker connector P7, checks and a first-start test. A speaker on P7 stays silent until the links are moved. [Hardware](docs/HARDWARE.md#converting-a-relay-board-to-audio)
 - Wiring and checks for an I²S amplifier module such as the MAX98357A on the relay header H1, so a relay board without its daughterboard can play sound with the AUDIO build and no soldering. Not yet verified on a unit. [Hardware](docs/HARDWARE.md#amplifier-module-on-h1)
 - Format recovery for SD cards that NurOS cannot read (exFAT, NTFS, unformatted or damaged). A dialog offers to format the card. A confirmation page shows its size, warns that every file will be erased and reports progress. The card is formatted as FAT32 (FAT16 up to 2 GB) only if its hardware identity still matches the confirmed card.
 
