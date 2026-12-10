@@ -22,15 +22,15 @@ The reference display has a 16-line RGB565 bus and uses the panel's RGB666 comma
 | --- | --- | --- |
 | nuros-unknown | Default for an unidentified capability variant of this board family | Display, touch, SD and visual alerts. GPIO 1/2/40 remain untouched. |
 | nuros-relay | Identified relay board | Same passive shared-pin policy. There are no relay controls or I²S allocations. |
-| nuros-audio | R21–R23 fitted and R25–R27 removed (factory audio board or [converted relay board](#converting-a-relay-board-to-audio)) with a passive speaker on P7, or a relay board without its daughterboard and an [I²S amplifier module on H1](#amplifier-module-on-h1) | Enables one media worker. It configures I²S on GPIO 1, 2 and 40 when it starts and runs the clocks only while sound plays. |
+| nuros-audio | One of the [audio fittings](#audio-fittings): R21–R23 fitted with a passive speaker on P7 (factory audio board or [converted relay board](#converting-a-relay-board-to-audio)), an [I²S amplifier module on H1](#amplifier-module-on-h1) in place of the relay daughterboard, or both | Enables one media worker. It configures I²S on GPIO 1, 2 and 40 when it starts and runs the clocks only while sound plays. |
 
 On the reference schematic R21–R23 route signals to the NS4168 amplifier. R25–R27 provide alternate routing to the relay connector. The daughterboard driver polarity is absent from the controller schematic. Assembly variants and software examples disagree on polarity. Both passive profiles leave the pins untouched. External biasing and reset-time behavior require bench qualification. Firmware cannot guarantee relay state before or during initialization. Keep mains loads disconnected. Select AUDIO only with independent evidence of amplifier routing and of speaker impedance, power and pinout for that unit.
 
 ## Converting a relay board to audio
 
-Relay and audio boards share the same controller board. GPIO 40, 2 and 1 reach either the relay header H1 or the NS4168 amplifier (U4) through 0 Ω links, and the variant is only a matter of which links are fitted. The amplifier, its supply and the `Speak` connector (P7) are already on a relay board, so moving three links makes it an audio board without an extra audio module. Only a passive speaker is needed. Until the links are moved, a speaker on P7 stays silent: in the factory relay fitting the amplifier's inputs are not connected to the ESP32, and no firmware or profile setting can change that. [Reference pinout](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/02-pinout.md) · [Hardware overview](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/01-hardware-overview.md)
+Relay and audio boards share the same controller board. GPIO 40, 2 and 1 reach either the relay header H1 or the NS4168 amplifier (U4) through 0 Ω links, and the variant is only a matter of which links are fitted. The amplifier, its supply and the `Speak` connector (P7) are already on a relay board, so moving three links makes it an audio board without an extra audio module. Only a passive speaker is needed. Until R21–R23 are fitted, a speaker on P7 stays silent: in the factory relay fitting the amplifier's inputs are not connected to the ESP32, and no firmware or profile setting can change that. [Reference pinout](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/02-pinout.md) · [Hardware overview](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/01-hardware-overview.md)
 
-| GPIO | Relay link (remove) | Relay on H1 | Audio link (fit) | NS4168 input |
+| GPIO | Relay link | Relay on H1 | Audio link | NS4168 input |
 | --- | --- | --- | --- | --- |
 | 40 | R25 | Relay 1, pin 3 | R21 | DIN (serial data) |
 | 2 | R26 | Relay 2, pin 5 | R22 | LRCLK (word select) |
@@ -40,6 +40,18 @@ The nuros-audio profile already uses this assignment. [Pin ownership](../src/boa
 
 Never run nuros-audio while the relay daughterboard sits on H1 and R25–R27 are fitted: the I²S clocks would then switch the relays.
 
+### Audio fittings
+
+One nuros-audio build serves every fitting below. It sends the same signal on GPIO 40, 2 and 1 whichever amplifier receives it, so no setting chooses between them.
+
+| Fitting | R21–R23 | R25–R27 | Speaker on P7 | [Module on H1](#amplifier-module-on-h1) | Relay daughterboard on H1 |
+| --- | --- | --- | --- | --- | --- |
+| Relay (factory) | Empty | Fitted | Silent | Plays | Only with nuros-relay or nuros-unknown |
+| Audio (links moved) | Fitted | Removed | Plays | Silent | Relays no longer driven |
+| Bridged (P7 and H1) | Fitted | Fitted | Plays | Plays | Never |
+
+The bridged fitting adds R21–R23 and keeps R25–R27, so each pin drives the NS4168 and H1 together and nothing has to be removed. A speaker on P7 and a module on H1 then play the same sound at the same time, and either can be used alone. It is safe only while the relay daughterboard stays off H1 for good. This fitting follows the schematic and has not yet been tested on a unit.
+
 ### Before you start
 
 - Disconnect mains. The relay daughterboard carries a 110–240 V supply. Open the case only with mains disconnected, and unplug the daughterboard from H1 if it is socketed.
@@ -48,33 +60,32 @@ Never run nuros-audio while the relay daughterboard sits on H1 and R25–R27 are
 
 ### Rework
 
-1. Find R21–R23 (empty pads) and R25–R27 (fitted 0 Ω parts) by their silkscreen designators. On the V1.0 board in the [reference photo](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/images/esp32-4848S040C-back.jpg) they form two columns to the right of the amplifier U4 (marked NS4168, beside P7): R21, R23 and R22 on the left, empty, next to R25, R27 and R26 on the right, marked `0`. Each link therefore moves one footprint to the left within its row: R25 to R21, R27 to R23 and R26 to R22. Other board revisions may differ, so compare with sheet 2 of the vendor schematic.
-2. Remove R25, R26 and R27. All three must go: a pin with both links fitted drives its relay and the amplifier together.
-3. Fit 0 Ω parts on R21, R22 and R23. The three removed parts can be reused. A solder bridge across each footprint also works but is harder to inspect.
+1. Find R21–R23 (empty pads) and R25–R27 (fitted 0 Ω parts) by their silkscreen designators. On the V1.0 board in the [reference photo](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/images/esp32-4848S040C-back.jpg) they form two columns to the right of the amplifier U4 (marked NS4168, beside P7): R21, R23 and R22 on the left, empty, next to R25, R27 and R26 on the right, marked `0`. For the audio fitting each link moves one footprint to the left within its row: R25 to R21, R27 to R23 and R26 to R22. For the bridged fitting the right column stays and the left column is filled. Other board revisions may differ, so compare with sheet 2 of the vendor schematic.
+2. Audio fitting: remove R25, R26 and R27. All three must go: a pin with both links fitted drives H1 and the amplifier together. Bridged fitting: leave them in place.
+3. Fit 0 Ω parts on R21, R22 and R23: the three removed parts for the audio fitting, new parts of the same size for the bridged fitting. A solder bridge across each footprint also works but is harder to inspect.
 4. Remove flux residue and check under magnification for bridges to neighbouring pads.
 
 ### Check with power off
 
-- Each of R21, R22 and R23 measures below 1 Ω.
-- Each R25, R26 and R27 footprint is open.
-- H1 pins 3, 5 and 7 show no continuity to either pad of R21, R22 or R23.
-- Neither pad of R21, R22 or R23 shows continuity to ground (H1 pin 1 or 2) or to a pad of another link.
+- Each of R21, R22 and R23 measures below 1 Ω, and none of their pads shows continuity to ground (H1 pin 1 or 2).
+- Audio fitting: each R25, R26 and R27 footprint is open, and H1 pins 3, 5 and 7 show no continuity to either pad of R21, R22 or R23. No pad of R21, R22 or R23 shows continuity to a pad of another of the three.
+- Bridged fitting: R25, R26 and R27 still measure below 1 Ω. H1 pin 3 reaches R21, pin 5 reaches R22 and pin 7 reaches R23 below 1 Ω, and pins 3, 5 and 7 show no continuity to each other or to pin 1 or 2.
 
 ### Speaker and first start
 
 1. Connect a passive speaker to P7 (JST 1.25 mm, 2 pins). P7 is marked `speak` and sits directly below the microSD slot. P6 (`BAT`, beside H1) takes the same plug: never connect a speaker there. A 2.0 mm plug (JST PH) does not fit P7; do not force it, but fit a 1.25 mm plug or use an adapter lead. Use a 4 Ω or 8 Ω speaker within the NS4168 datasheet ratings (2.5 W into 4 Ω at 5 V, less into 8 Ω); 8 Ω draws less current, and a speaker rated 2 W at 8 Ω is within these limits. The output is bridge-tied: neither wire may touch ground, the case or another device's input. [NS4168 datasheet](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/tree/main/docs/datasheets)
-2. Leave the relay outputs disconnected. If the daughterboard stays fitted for its supply, the ESP32 no longer drives its relay inputs, and their resting state is unknown.
+2. Audio fitting: leave the relay outputs disconnected. If the daughterboard stays fitted for its supply, the ESP32 no longer drives its relay inputs, and their resting state is unknown. Bridged fitting: H1 holds nothing or an [amplifier module](#amplifier-module-on-h1), never the relay daughterboard.
 3. Power the board from USB-C only and upload nuros-audio. The boot log must report the AUDIO profile.
 4. Under **Settings → Notifications and sound**, set the volume to about 20 % and tap **Test sound**. Without Wi-Fi or a card copy, the chime plays. Then raise the volume gradually.
-5. Record the change (links moved, speaker type) with the unit's identification notes. Sound is on by default, so the selected Adhan plays at the next prayer time.
+5. Record the fitting and the speaker type with the unit's identification notes. Sound is on by default, so the selected Adhan plays at the next prayer time.
 
-Moving the links back (R21–R23 removed, R25–R27 fitted) restores a relay board; flash nuros-relay or nuros-unknown before moving them back.
+Removing R21–R23 and fitting R25–R27 restores a relay board from either fitting; flash nuros-relay or nuros-unknown first.
 
 The build assumes 16 MiB flash, QIO at 80 MHz and 8 MiB octal PSRAM at 80 MHz. The boot configuration expects external RAM. No battery-backed calendar RTC appears in the referenced profile. A powered ESP32 RTC timer can retain time across some resets. A cold start therefore needs manual time or SNTP; a warm reset keeps a previously valid clock. The manufacturer's demo sources in the data pack use the same RGB, backlight, touch, microSD (CS 42, MOSI 47, MISO 41, SCK 48) and I²S (BCLK 1, WS 2, DOUT 40) assignments. Memory sizes and the capability variant of a specific unit still need verification on that board. [Clock authority](ARCHITECTURE.md#clock-authority)
 
 ## Amplifier module on H1
 
-A relay board can play sound without soldering once its daughterboard is removed. In the factory relay fitting (R25–R27 fitted, R21–R23 open), GPIO 40, 2 and 1 reach H1 pins 3, 5 and 7, so an I²S amplifier module wired to H1 receives the signals the on-board NS4168 would get. The NS4168 stays unconnected, and P7 stays silent. nuros-audio needs no change: it sends standard (Philips) I²S at 48 kHz in 32-bit slots with the same mono signal in both, which a MAX98357A accepts (8–96 kHz). [MAX98357A datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX98357A-MAX98357B.pdf) · [Adafruit MAX98357A guide](https://learn.adafruit.com/adafruit-max98357-i2s-class-d-mono-amp/pinouts) · [H1 pinout](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/01-hardware-overview.md)
+A relay board can play sound without soldering once its daughterboard is removed. In the factory relay fitting (R25–R27 fitted, R21–R23 open), GPIO 40, 2 and 1 reach H1 pins 3, 5 and 7, so an I²S amplifier module wired to H1 receives the signals the on-board NS4168 would get. The NS4168 stays unconnected, and P7 stays silent. In the [bridged fitting](#audio-fittings) the module and a speaker on P7 play together; in the audio fitting (R25–R27 removed) H1 carries no signal and a module stays silent. nuros-audio needs no change: it sends standard (Philips) I²S at 48 kHz in 32-bit slots with the same mono signal in both, which a MAX98357A accepts (8–96 kHz). [MAX98357A datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX98357A-MAX98357B.pdf) · [Adafruit MAX98357A guide](https://learn.adafruit.com/adafruit-max98357-i2s-class-d-mono-amp/pinouts) · [H1 pinout](https://github.com/Figment-Sieve-Industries/esp32-4848s040-lab/blob/main/docs/01-hardware-overview.md)
 
 This setup follows the schematic and the datasheets. It has not yet been verified on a unit.
 
@@ -87,7 +98,7 @@ This setup follows the schematic and the datasheets. It has not yet been verifie
 | BCLK | 7 | GPIO 1, bit clock |
 | SD, GAIN | Open | Amplifier on, 9 dB gain |
 
-H1 pins 4 and 6 carry the serial console (U0RXD, U0TXD); leave them free.
+H1 pins 4 and 6 carry the serial console (U0RXD, U0TXD); leave them free. Keep the wires as short as practical, especially in the bridged fitting, where the clock line also feeds the NS4168.
 
 ### Before connecting
 
@@ -98,14 +109,14 @@ H1 pins 4 and 6 carry the serial console (U0RXD, U0TXD); leave them free.
 ### Speaker and first start
 
 1. Connect a passive 4 Ω or 8 Ω speaker to the module's output terminals; 8 Ω draws less from the 5 V supply. The output is bridge-tied: neither wire may touch ground or the case. A speaker with a JST 1.25 mm plug made for P7 needs an adapter lead or bare wire ends to fit a module's terminal.
-2. Power the board from USB-C only. If it restarts when sound starts, the 5 V supply sags: lower the volume or use a stronger USB power supply.
-3. Under **Settings → Notifications and sound**, set the volume to about 20 % and tap **Test sound**, then raise the volume gradually.
+2. Power the board from USB-C only. If it restarts when sound starts, the 5 V supply sags: lower the volume or use a stronger USB power supply. In the bridged fitting both amplifiers draw from this supply, so the limit comes sooner.
+3. Under **Settings → Notifications and sound**, set the volume to about 20 % and tap **Test sound**, then raise the volume gradually. The volume applies to both amplifiers; the module's GAIN pin sets its loudness relative to P7.
 
-Before refitting the relay daughterboard, flash nuros-relay or nuros-unknown and remove the module.
+Before refitting the relay daughterboard, flash nuros-relay or nuros-unknown and remove the module. In the bridged fitting, also remove R21–R23 first.
 
 ## No sound
 
-A speaker on P7 of a board still in the factory relay fitting (R25–R27 fitted, R21–R23 empty) is always silent, whatever the log shows: [convert the board](#converting-a-relay-board-to-audio) first.
+A speaker on P7 of a board still in the factory relay fitting (R25–R27 fitted, R21–R23 empty) is always silent, whatever the log shows: fit R21–R23 first, in the [audio or bridged fitting](#audio-fittings).
 
 The output stage gives the firmware no feedback: GPIO 1, 2 and 40 are outputs only, so NurOS cannot detect which links are fitted, whether the amplifier has power or whether a speaker is connected. The serial log (tag `media`) shows how far the sound got. Play a recording, for example with **Test sound**, then read the lines of that playback:
 
@@ -119,7 +130,7 @@ The output stage gives the firmware no feedback: GPIO 1, 2 and 40 are outputs on
 
 Tapping **Chime only** in the Adhan picker plays the chime, a 500 Hz tone at 16 kHz that bypasses the decoder. If it is audible but a recording is not, the hardware works and the fault is in software. If neither is audible while the log shows routed pins and a peak, check with power off:
 
-- R21, R22 and R23 measure below 1 Ω, and the R25, R26 and R27 footprints are open. [Check with power off](#check-with-power-off)
+- R21, R22 and R23 measure below 1 Ω, and the other checks for your fitting pass. [Check with power off](#check-with-power-off)
 - R24 is fitted. It pulls the amplifier's CTRL input high; without it the amplifier can stay shut down.
 - The speaker plug sits fully in P7, and the speaker measures close to its rated impedance (4 Ω or 8 Ω) when unplugged.
 - Neither speaker wire touches ground or the case. The bridge-tied output must float.

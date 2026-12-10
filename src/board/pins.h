@@ -73,8 +73,11 @@
 #define NUROS_TOUCH_SDA GPIO_NUM_19
 #define NUROS_TOUCH_SCL GPIO_NUM_45
 
-// NS4168 amplifier input. Defined only for an identified AUDIO board; on RELAY
-// and UNKNOWN boards these lines may drive relay hardware and stay untouched.
+// I2S output. Defined only for an identified AUDIO board. The 0 ohm links route
+// these lines to the on-board NS4168 (R21-R23), to an amplifier module on the
+// relay header H1 (R25-R27) or to both; the signal is the same for every
+// fitting (docs/HARDWARE.md, "Audio fittings"). On RELAY and UNKNOWN boards
+// these lines may drive relay hardware and stay untouched.
 #ifdef NUROS_BOARD_AUDIO
 #define NUROS_I2S_BCLK GPIO_NUM_1
 #define NUROS_I2S_WS GPIO_NUM_2
